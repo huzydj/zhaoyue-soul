@@ -141,22 +141,34 @@ Authorized tools are available in the main web conversation, the owner’s QQ di
 
 ### ChatGPT SIWC and Antigravity ACP
 
-> **Who supports whom?**
+> “So both providers document these integrations. In principle, I can use my own account to run my own Zhaoyue. Have I got that right?”
 >
-> “Zhaoyue supports ChatGPT and Antigravity.” We can say that.
+> **Broadly, yes. I’d draw the line a little more narrowly, though.**
 >
-> “OpenAI and Google support Zhaoyue.” We’ll leave that one for them to write.
+> If you’re asking whether the providers explain how to connect this way, they do. The links are below.
 >
-> Both providers document the interfaces. That documentation implies no endorsement of this independently maintained community project. We can explain how the adapters work and which requests qualify under our routing rules. We can’t determine your account eligibility on a provider’s behalf or guarantee continued access or immunity from account restrictions.
+> If you’re asking whether following this README means OpenAI and Google have approved your particular setup and will never restrict your account, I can’t get you from the first conclusion to the second. That last step would take a statement from the providers themselves.
 
-**Both integrations are strictly for the account holder’s own use.** What matters is who initiated the request and whom it serves. You can own the server, sign in with your own account, pay for the subscription, and have a friend ask Zhaoyue in a group chat to write their weekly report. All four things can be true. It’s still your friend’s report.
+The community maintains Zhaoyue independently. I can write “Zhaoyue supports ChatGPT and Antigravity.” Swap the subject and object, and I’ll have to leave that sentence for them to write.
 
-Even if you @mention Zhaoyue yourself in a QQ group, Soul treats it as group chat. For groups and other users’ direct messages, configure a separate API authorized for that use.
+#### “My account, my subscription, my server. How is that anything but personal use?”
 
-- **[ChatGPT SIWC](https://developers.openai.com/siwc/quickstart)** requires an eligible account and separate permission to use your plan. Run Soul locally or on a server only you control. Only your own activity or automations you explicitly authorize may trigger plan usage. [Background tasks](docs/BACKGROUND-MODELS.md) use your plan only if you explicitly opt in separately. See [section 3.1 of OpenAI’s SIWC terms](https://openai.com/policies/sign-in-with-chatgpt-terms/).
-- **[Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/)** runs the unmodified `agy acp` on the Soul gateway host. The official CLI handles sign-in and executes tasks. Don’t extract credentials for other software, modify or bypass the runtime, or turn it into a raw model proxy for another agent. See the [Google Antigravity Terms of Service](https://antigravity.google/terms/).
+I’ll grant you all three. I’ll even give you a fourth. **You pressed Send yourself.**
 
-Don’t share, pool, or resell credentials or quotas, rotate accounts to evade limits, or expose a personal plan as a general-purpose API. See [model routing and fallback](docs/OWNER-BRAINS.md) for configuration details.
+Say that’s how you usually get Zhaoyue to draft your weekly report. Now change one thing. On Friday afternoon, a friend sends you their notes and asks you to paste them into your private chat with Zhaoyue and send the finished report straight back.
+
+All four facts still hold. This Friday, though, it’s your friend who gets to cross something off their to-do list.
+
+**Both integrations are strictly for the account holder’s own use.** I’d ask two questions. Who asked for the work? Whose task is Zhaoyue doing? Forwarding the message by hand tells me who pressed Send.
+
+“What if I @mention Zhaoyue in a QQ group to write my own report?” Fair point. That really is your task. **Soul takes a stricter approach to routing. Every group message goes through the group chat route, even yours.** That’s a project decision. For groups and other users’ direct messages, configure a separate API authorized for that use.
+
+#### “I’ve signed in successfully. What’s left?”
+
+- **[ChatGPT SIWC](https://developers.openai.com/siwc/quickstart)** involves three questions. Who are you? Can you use your plan here? Which tasks have you authorized? Signing in answers the first. Plan usage requires an eligible account and separate authorization. Run Soul locally or on a server only you control. Only your own actions or automations you explicitly authorize may trigger plan usage. When Zhaoyue replies “Good night,” you haven’t just authorized her to keep spending your quota while you sleep. [Background tasks](docs/BACKGROUND-MODELS.md) use your plan only if you explicitly opt in separately. See [section 3.1 of OpenAI’s SIWC terms](https://openai.com/policies/sign-in-with-chatgpt-terms/).
+- **[Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/)** merits a closer look at what “calling Antigravity” means. Soul starts the unmodified `agy acp` on the gateway host. The official CLI handles sign-in and executes the task. You can ask it to do the work. “Since it can call the model, can I take its credentials and call the model myself from my app?” That’s where you cross the line. Don’t extract credentials for other software, modify or bypass the official runtime, or turn it into a raw model proxy for another agent. See the [Google Antigravity Terms of Service](https://antigravity.google/terms/).
+
+One last question. “What if I don’t charge anyone?” **That settles the question of payment. It leaves the question of sharing wide open.** Don’t share, pool, or resell credentials or quotas, rotate accounts to evade limits, or expose a personal plan as a general-purpose API. See [model routing and fallback](docs/OWNER-BRAINS.md) to check which model handled a message and whether a failure could trigger a paid API call.
 
 ### QQ, Bilibili, and Douyin
 
