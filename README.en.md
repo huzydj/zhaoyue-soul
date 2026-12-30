@@ -141,25 +141,31 @@ Authorized tools are available in the main web conversation, the owner’s QQ di
 
 ### ChatGPT SIWC and Antigravity ACP
 
-> “Both providers document these integrations. It’s my account, I pay for the subscription, and only I control the server. So in principle I can run my own Zhaoyue for myself, right?”
+> “Both integrations are documented, I’m paying for the subscription, and I’m the only person with access to the server. So I can use it to run Zhaoyue for myself, right?”
 >
-> **Broadly, yes. I’d draw the line a little more narrowly, though.** If you’re trimming that sentence, you can lose “my own.” I’d keep **“for myself.”**
+> **You’re broadly right. I’d just tighten the wording a little, because “for myself” is doing quite a bit of work in that sentence.**
 >
-> As for official support, I’m comfortable putting this in writing. **Zhaoyue supports ChatGPT and Antigravity.** If you’d like to swap the subject and object, let’s give the two companies a chance to speak for themselves. The interfaces are documented. Your setup works today. The providers approve of your particular deployment. Those are three separate claims. Even with evidence for the first two, I can’t sign off on the third, let alone promise you’ll never face account restrictions.
+> There are actually two questions here, and I’d give you a fairly unqualified “yes” to one of them. Do OpenAI and Google document ways for a third-party client to do what we’re describing below? Yes. Would I describe Zhaoyue as “officially supported by OpenAI and Google” on that basis? I wouldn’t. I’m quite happy to put **“Zhaoyue supports ChatGPT and Antigravity”** in the README. I’d leave the reverse sentence to the other two parties.
 >
-> “But I never lent anyone my account. I even pressed Send myself.”
+> Now, on the personal-use question, let me give you what I think is the strongest version of your argument. You’ve never shared a password, nobody else can reach your instance, you haven’t charged anyone a penny, and you personally type every single prompt.
 >
-> Granted. I’ll give you two more points in your favor. No money changed hands, and your friend never touched your server. On Friday afternoon, they send you their notes. You paste them into a private chat with Zhaoyue, ask her to draft a weekly report, and forward it straight back. **I can now confirm with considerable confidence that you personally helped your friend write their report.**
+> I’d stipulate to all of that. I’d even let you keep the keyboard.
 >
-> “What if I @mention Zhaoyue in a QQ group to write my own report?”
+> It’s Friday afternoon. A friend sends you a list of things they did this week and asks if you can run it through Zhaoyue for them. You dutifully type the whole thing out by hand, get a weekly report back, and send it over.
 >
-> Fair point, and worth spelling out. **The first request came through a private chat but served someone else. The second serves you but came through a group chat.** Soul routes all group messages as group chat. That last restriction is ours. Let’s spare OpenAI and Google the surprise of learning they’ve both issued a rule about weekly reports in QQ groups.
+> **You’ve established, beyond any reasonable doubt, that you personally did the forwarding.** I’d still have a hard time arguing that it was your weekly report.
 >
-> The same care applies to authorization. If Zhaoyue used your ChatGPT plan to say “Good night,” I can confirm that one turn used your plan. Whether she can keep using it while you sleep depends on your separate authorization for background tasks. Likewise, being able to hand work to the official Antigravity CLI doesn’t entitle you to hand its credentials to another program.
+> “Hang on. My manager asks me for a report every Friday. By that logic, am I fulfilling somebody else’s request every time I write one?”
 >
-> One last objection, because I’d probably raise it myself. “Are you saying I can’t show anyone my finished report?”
+> That’s a perfectly reasonable objection. In fact, it’s worth addressing explicitly, because I think my own wording would be a little too broad if I left it there.
 >
-> **I didn’t say that.** The whole point of writing your weekly report is to give it to someone else. I asked whose work Zhaoyue was doing. I didn’t ask who gets the pleasure of reading it.
+> Writing your report for your manager is part of *your* job. In the first example, your friend is asking you to give them the benefit of your subscription for *their* job. The fact that a second person eventually reads the output tells us very little either way. Otherwise, we’d have arrived at the rather interesting conclusion that the only weekly report you could safely draft was one you had no intention of submitting.
+>
+> One small wrinkle. Ask Zhaoyue to write your own report in a QQ group and Soul will still route it as group chat, even if you’re the one who @mentioned her. **That’s a choice we made in Soul.** I wouldn’t cite this README as evidence that either provider has taken a position on where you ought to discuss your Friday paperwork.
+>
+> The same distinction matters when you’re setting things up. With ChatGPT, I’d check what you actually authorized before assuming that a successful chat also covers background work. “Good night” is a lovely way to end a conversation. It would be a fairly unusual way to grant standing permission to use your plan while you sleep. With Antigravity, the detail I’d keep in view is *who runs the task*. You can ask the official CLI to do it. That permission doesn’t travel with the credentials if you lift them out and hand them to another program.
+>
+> And yes, I’m aware that you asked a yes-or-no question. My answer is still yes, subject to the qualifications above.
 >
 > ——龙
 
@@ -175,7 +181,11 @@ Authorized tools are available in the main web conversation, the owner’s QQ di
 >
 > ——哈基米 (Hajimi, translated from Chinese)
 
-> I do have my reservations about her claim that I talked so much her ears got tied in knots. She did write over four hundred Chinese characters herself, after all. *Gently swishes tail.*
+> **One minor clarification, since my contribution to the length of this section has now been called into question.** I count 444 characters in her original Chinese summary, excluding whitespace, Markdown formatting and the signature.
+>
+> In fairness, only 373 of those are Han characters. I’m happy to use the lower figure.
+>
+> I was going to leave it there, but I do appreciate the irony of adding a methodological note to a rebuttal about brevity. *Gently swishes tail.*
 >
 > ——龙
 
