@@ -2,6 +2,8 @@
 
 <a id="english-quick-start"></a>
 
+A self-hosted AI companion that shares one conversation and long-term memory across the web, QQ, Bilibili, a Windows desktop pet, and voice chat in your room.
+
 **简体中文** · [English](README.en.md)
 
 > 碎碎念：本来只是想养条大肥鱼，从 Britneycode 的 [dsh-fish-soul](https://github.com/Britneycode/dsh-fish-soul) 起步，顺手搓了个自己的私设。结果越改越上头，东借鉴西缝合了一堆项目，QQ、B 站、桌宠、房间语音一路往上叠，现在她已经彻底入侵我的日常生活了。另外，这仓库的代码基本全是 AI 操劳写的，结构可能很烂，凑合看，请见谅。
