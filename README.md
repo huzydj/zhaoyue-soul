@@ -1,8 +1,12 @@
 # zhaoyue-soul
 
+<a id="english-quick-start"></a>
+
+**简体中文** · [English](README.en.md)
+
 > 碎碎念：本来只是想养条大肥鱼，从 Britneycode 的 [dsh-fish-soul](https://github.com/Britneycode/dsh-fish-soul) 起步，顺手搓了个自己的私设。结果越改越上头，东借鉴西缝合了一堆项目，QQ、B 站、桌宠、房间语音一路往上叠，现在她已经彻底入侵我的日常生活了。另外，这仓库的代码基本全是 AI 操劳写的，结构可能很烂，凑合看，请见谅。
 
-[下载](#下载) · [安装](#搭建个人实例) · [Windows / WSL2](docs/WINDOWS-TEST.md) · [开发计划](ROADMAP.md) · [English](#english-quick-start)
+[下载](#下载) · [Web 演示](#web-演示) · [安装](#搭建个人实例) · [Windows / WSL2](docs/WINDOWS-TEST.md) · [开发计划](ROADMAP.md)
 
 zhaoyue-soul 是一个基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的自托管 AI 陪伴项目，支持 Web、QQ、B 站私信、Windows 桌宠和房间语音。
 
@@ -123,24 +127,20 @@ npm start
 
 绑定后的 Web 问答会进入短期记录，之前的问答不会补录。默认关闭长期记忆自动提取。在「伙伴 → 记忆 → 记忆与待办」可以手动添加记录，在「检索与调试」里搜索。后续启用嵌入模型时，到「向量与自动记」补建索引。
 
-<a id="english-quick-start"></a>
-
-<details>
-<summary>English quick start</summary>
-
-Use Node.js 24.22.3 or a later 24.x release. Keep npm install scripts enabled. The installer patches the local DSH agent loop. Verify it with `npm run loop:check`.
-
-For a temporary demo, run `npm ci` and `npm run demo`. Open the local URL, send `你好`, then click **绑定主会话** once the reply finishes. Send `本次暗号是蓝莓气泡` and ask `暗号是什么`. Replies are scripted. Ctrl+C removes the demo data on a normal exit.
-
-For a persistent instance, follow the [Windows or WSL2 guide](docs/WINDOWS-TEST.md) or the two Linux command blocks above. Set `ZHAOYUE_API_KEY` in `~/.config/zhaoyue/.env` and check the model ID in `instance.json` before starting. Run `npm run init` again after editing the model. Set `ZHAOYUE_CONFIG` in each shell and check for an existing `DSH_HOME` override. Keep the login URL private. Bind a conversation after the first reply.
-
-</details>
-
 ## 可选功能
 
 默认只启用 Web。修改模型、插件或设备桥配置后，重新执行 `npm run init` 并重启实例。
 
 Web 主会话、主人 QQ 私聊、桌宠和通过本轮声纹验证的房间语音可以调用已授权的工具。
+
+### ChatGPT SIWC 与 Antigravity ACP
+
+**这两种接入严格限账号本人自用。** 昭玥使用服务商公开支持的接口，适配由社区维护。使用这些接口不代表 OpenAI 或 Google 为昭玥背书。请勿共享或转售凭据、合用额度、轮换账号绕过限制，或用个人订阅为群聊和其他用户代答。
+
+- **ChatGPT** 通过 [Sign in with ChatGPT（SIWC）](https://developers.openai.com/siwc/quickstart) 登录。使用套餐额度需符合资格并单独授权，实例须在本机或仅由你控制的服务器上运行。个人后台任务默认不使用订阅，需另行明确授权。详见 [OpenAI 条款第 3.1 节](https://openai.com/policies/sign-in-with-chatgpt-terms/)。
+- **Antigravity** 通过 [ACP](https://antigravity.google/docs/ide/extensions/acp/) 调用本机原版 `agy acp`。登录和任务执行由官方 CLI 负责。请勿提取令牌给其他客户端使用，也不要把 CLI 改成通用模型代理。详见 [Google Antigravity 服务条款](https://antigravity.google/terms/)。
+
+启用前请查看[主聊接入与回退设置](docs/OWNER-BRAINS.md)。其他用户私聊和群聊请单独配置普通 API。
 
 ### QQ、B 站和抖音
 

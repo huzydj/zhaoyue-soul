@@ -28,9 +28,19 @@ In the instance file, put this setting under `core`. In the panel settings file 
 
 ---
 
-## 2. Official ChatGPT Sign-In-With-ChatGPT (`SIWC`)
+## Personal use and provider terms
 
-`packages/soul-core/vendor/siwc` adapts [Fanch-hui/dsh-plugin-chatgpt-siwc](https://github.com/Fanch-hui/dsh-plugin-chatgpt-siwc) (MIT) for personal **Sign In With ChatGPT** authentication. The owner route only authorizes verified turns. An independent, default-off `core.ownerBrain.backgroundSiwc` setting permits eligible personal jobs such as autonomous browsing. Groups, guest messages, imports and third-party replies cannot use either grant. See the [background policy](BACKGROUND-MODELS.md).
+Soul reserves SIWC and ACP for the account holder. Each person should run their own instance and sign in with their own account. Use a separately authorized API for guests and groups. Never pool, share or resell access, rotate accounts to evade limits, or offer your subscription as an API. The providers document these interfaces. The community maintains Soul’s adapters independently.
+
+<a id="2-official-chatgpt-sign-in-with-chatgpt-siwc"></a>
+
+## 2. Sign in with ChatGPT (`SIWC`)
+
+`packages/soul-core/vendor/siwc` adapts [Fanch-hui/dsh-plugin-chatgpt-siwc](https://github.com/Fanch-hui/dsh-plugin-chatgpt-siwc) (MIT) to use [OpenAI’s open-source sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in). Sign-in and permission to use a [ChatGPT plan](https://developers.openai.com/siwc/quickstart) are separate. Plan eligibility and usage limits still apply.
+
+Under [section 3.1 of the SIWC terms](https://openai.com/policies/sign-in-with-chatgpt-terms/), run Soul locally or on a remote host only you control. Plan usage must be for you, within the connected app, and initiated by you or an automation you explicitly authorized. Other users’ activity must never trigger it. If you distribute a fork, keep SIWC plan access free of charge.
+
+The owner route checks each turn. Leave `core.ownerBrain.backgroundSiwc` off (the default) unless you explicitly authorize eligible personal jobs such as autonomous browsing. Groups, guest messages, imports and third-party replies cannot use either grant. See the [background policy](BACKGROUND-MODELS.md).
 
 ### Enabling SIWC
 
@@ -48,11 +58,13 @@ Automatic compaction can use SIWC for a verified owner turn or an eligible idle 
 
 ---
 
-## 3. Official Antigravity ACP (`agy acp`)
+<a id="3-official-antigravity-acp-agy-acp"></a>
 
-`packages/soul-core/lib/owner-acp.js` and `lib/acp-dsh-adapter.js` integrate with the local **Antigravity CLI** (`agy acp`) over its official Agent Client Protocol interface:
+## 3. Antigravity ACP (`agy acp`)
 
-- **Isolated DSH Adapter**: `acp-dsh-adapter.js` wraps DSH's `agent.step` boundary cleanly with zero monkey-patching of DSH core files.
+The [Google Antigravity Terms of Service](https://antigravity.google/terms/) allow clients to use the unmodified runtime through supported interfaces such as [Agent Client Protocol (ACP)](https://antigravity.google/docs/ide/extensions/acp/). Keep credentials inside the official runtime. Do not bypass or modify it, or repurpose it as a raw model proxy for another agent.
+
+- **Agent execution** stays in the local Antigravity CLI. `packages/soul-core/lib/agy-acp.js` starts `agy acp`. The `owner-acp.js` and `acp-dsh-adapter.js` modules delegate the eligible DSH step to that agent.
 - **Automatic fallback** applies to eligible failures before output or tool execution.
 - **Bilibili owner DMs** go directly to the session API when the configured backend is ACP. They keep access to the conversation and automatic recall. Tool execution stays disabled through retries and video follow-ups. An independently verified Web, QQ, desktop or room turn can continue that discussion.
 - **ACP history** can include up to 12 recent owner chat messages from the preceding 24 hours, including discussion from the configured Bilibili owner DM. Review the selected provider before enabling it.
