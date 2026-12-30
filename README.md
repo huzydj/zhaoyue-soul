@@ -135,12 +135,12 @@ Web 主会话、主人 QQ 私聊、桌宠和通过本轮声纹验证的房间语
 
 ### ChatGPT SIWC 与 Antigravity ACP
 
-**这两种接入严格限账号本人自用。** 昭玥使用服务商公开支持的接口，适配由社区维护。使用这些接口不代表 OpenAI 或 Google 为昭玥背书。请勿共享或转售凭据、合用额度、轮换账号绕过限制，或用个人订阅为群聊和其他用户代答。
+> **开源的是代码，订阅额度各用各的。** 这两种接入严格限账号本人自用。哪怕是你自己在 QQ 群里 @ 昭玥，也按群聊处理。要让她在群里或给其他人回话，请另配有权用于该场景的 API。
 
-- **ChatGPT** 通过 [Sign in with ChatGPT（SIWC）](https://developers.openai.com/siwc/quickstart) 登录。使用套餐额度需符合资格并单独授权，实例须在本机或仅由你控制的服务器上运行。个人后台任务默认不使用订阅，需另行明确授权。详见 [OpenAI 条款第 3.1 节](https://openai.com/policies/sign-in-with-chatgpt-terms/)。
-- **Antigravity** 通过 [ACP](https://antigravity.google/docs/ide/extensions/acp/) 调用本机原版 `agy acp`。登录和任务执行由官方 CLI 负责。请勿提取令牌给其他客户端使用，也不要把 CLI 改成通用模型代理。详见 [Google Antigravity 服务条款](https://antigravity.google/terms/)。
+- **[ChatGPT SIWC](https://developers.openai.com/siwc/quickstart)**　登录和授权使用套餐额度是两件事。账号须符合资格，Soul 须运行在本机或仅由你控制的服务器上。只有你本人的操作或你明确授权的自动化任务可以触发套餐用量。[个人后台任务](docs/BACKGROUND-MODELS.md)默认不使用订阅，需另行开启。详见 [OpenAI 条款第 3.1 节](https://openai.com/policies/sign-in-with-chatgpt-terms/)。
+- **[Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/)**　Soul 在网关所在机器上启动原版 `agy acp`，由官方 CLI 处理登录并执行任务。请勿提取凭据供其他程序使用、修改或绕过官方运行时，或把它改作其他智能体的通用模型代理。详见 [Google Antigravity 服务条款](https://antigravity.google/terms/)。
 
-启用前请查看[主聊接入与回退设置](docs/OWNER-BRAINS.md)。其他用户私聊和群聊请单独配置普通 API。
+请勿共享、合并或转售凭据及额度，轮换账号规避限制，或将个人订阅包装成通用 API。昭玥由社区独立维护。OpenAI 和 Google 公开接入文档，不代表它们为本项目背书。配置和回退规则见[主聊模型说明](docs/OWNER-BRAINS.md)。
 
 ### QQ、B 站和抖音
 
