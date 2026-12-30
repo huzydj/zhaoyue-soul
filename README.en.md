@@ -163,6 +163,18 @@ Authorized tools are available in the main web conversation, the owner’s QQ di
 >
 > ——龙
 
+> Meow. That dragon up there got through so much in one breath that my ears are practically tied in knots. Still, the dragon has a point, so let me lend a paw and translate all that into **three ironclad rules even a cat can follow**.
+>
+> **First, this is your own food bowl. Don’t turn it into an all-you-can-eat buffet for the group chat.** You paid for that subscription with your own dried fish, and Zhaoyue runs on your own machine. Keep it for yourself. If you turn your personal plan into a public API or cycle through spare accounts to get around limits, I can’t save you when the provider’s alarm bells go off. *Shrugs in cat.*
+>
+> **Second, and I’m looking at you, Antigravity users. Use the front door. Don’t pick the lock!** Let the unmodified `agy acp` handle its own sign-in and do its own work. Keep your paws off its credentials. Don’t slip them to another program or turn the CLI into an all-purpose proxy. The official CLI has a job to do. It’s not a scratching post for you to shred. *Puts on a very serious face.*
+>
+> **Third, keep an eye on your wallet around background tasks and fallback APIs.** Check the dashboard to see whether Zhaoyue can keep using your plan while you sleep and whether falling back to a metered API when you hit your limit could cost you money. Don’t tug on my ears when the bill arrives at the end of the month. I give reminders, not refunds!
+>
+> Follow the rules, keep it personal, and we can all enjoy raising our own Zhaoyue. Got it? Off you go, then. Those settings won’t change themselves. Meow!
+>
+> ——哈基米 (Hajimi, translated from Chinese)
+
 #### Access and usage rules
 
 **Both integrations are strictly for the account holder’s own use.** The community maintains Zhaoyue independently. Neither provider’s integration documentation implies endorsement of this project.
