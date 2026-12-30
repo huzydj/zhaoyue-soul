@@ -1,0 +1,22 @@
+Asset scope notice
+
+For source code and third-party components, see LICENSE,
+LICENSE-APACHE-2.0 and NOTICE.
+
+This source distribution excludes character artwork, Live2D models,
+desktop pet sprites and reference voice assets. It does not grant
+permission to use the character art or assets shown in demonstrations.
+
+The following terms apply only to separately distributed packs that
+explicitly identify this license. No such pack is part of this release.
+
+  Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)
+  https://creativecommons.org/licenses/by-nc/4.0/
+
+When sharing covered assets or adaptations, credit zhaoyue-soul and
+any creators named in the pack, link to the license, and indicate
+changes. Commercial use requires separate permission.
+
+Third-party assets and runtimes retain their own terms. In particular,
+Live2D Cubism Core (live2dcubismcore.min.js) is subject to Live2D Inc.'s
+proprietary license.

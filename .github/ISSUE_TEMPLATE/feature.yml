@@ -1,0 +1,29 @@
+name: 功能建议
+description: 讲讲你想在什么场景下使用伙伴，以及现在缺少什么
+title: "[建议] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        建议先浏览 ROADMAP.md 和已有讨论。请只用虚构对话举例，省略账号、设备标识和私人生活记录。
+        如需开通私密报告渠道，请在标题和两个必填框中只填「请启用私密报告」。详情请按 SECURITY.md 私下提交。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景
+      description: 从哪个入口发起，谁在使用，想完成什么？
+      placeholder: 在房间里问刚才和桌宠讨论的行程，希望只由房间扬声器回答。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 当前体验与希望的变化
+      description: 怎样算完成？是否有明确不能发生的行为？
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 已尝试的方法或可选实现
+      description: 可选。可说明是否适合放在可选插件里，以及是否依赖外部服务或设备。

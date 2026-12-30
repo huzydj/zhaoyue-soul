@@ -1,0 +1,16 @@
+{
+  "name": "@zhaoyue-soul/addon-douyin",
+  "version": "1.0.0-alpha.2",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.js"
+  },
+  "dependencies": {
+    "@zhaoyue-soul/shared": "1.0.0-alpha.2"
+  },
+  "peerDependencies": {
+    "@zhaoyue-soul/core": "1.0.0-alpha.2"
+  },
+  "license": "MIT"
+}

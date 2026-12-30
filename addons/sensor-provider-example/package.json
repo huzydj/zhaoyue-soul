@@ -1,0 +1,14 @@
+{
+  "name": "@zhaoyue-soul/addon-sensor-example",
+  "version": "1.0.0",
+  "description": "Generic room sensor provider example for zhaoyue-soul (optional Home Assistant SQLite climate reader via gateway.registerSensorProvider)",
+  "type": "module",
+  "main": "./index.mjs",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.mjs"
+  },
+  "dependencies": {
+    "@zhaoyue-soul/shared": "1.0.0-alpha.2"
+  }
+}

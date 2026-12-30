@@ -1,0 +1,14 @@
+{
+  "name": "@zhaoyue-soul/addon-deep-video",
+  "version": "1.0.0",
+  "description": "Optional video storyboard & local MP4/MKV/MOV contact-sheet analysis addon for zhaoyue-soul (parts adapted from SAOS-3624/dsh-video-storyboard, Apache-2.0)",
+  "type": "module",
+  "main": "./index.js",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./index.js"
+  },
+  "dependencies": {
+    "@zhaoyue-soul/shared": "1.0.0-alpha.2"
+  }
+}

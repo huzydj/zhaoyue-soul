@@ -1,0 +1,59 @@
+{
+  "stateDir": "./state",
+  "web": { "host": "127.0.0.1", "port": 3080 },
+  "model": {
+    "id": "deepseek-flash",
+    "baseURL": "https://api.deepseek.com/v1",
+    "api": "openai-completions",
+    "apiKeyEnv": "DEEPSEEK_API_KEY",
+    "maxTokens": null
+  },
+  "siwc": true,
+  "bridge": { "enabled": false },
+  "addons": {
+    "deep-video": {
+      "mode": "auto",
+      "strategy": "auto",
+      "maxFrames": 128,
+      "maxSheets": 6,
+      "longAfterSec": 900,
+      "directSheets": 4,
+      "transcriptChars": 8000,
+      "watcherChars": 24000,
+      "noteChars": 2000,
+      "previewSheets": 2,
+      "fallbackSheets": 3,
+      "fallbackChars": 4000
+    }
+  },
+  "core": {
+    "ownerBrain": { "route": "api", "backgroundSiwc": false },
+    "chatModels": {
+      "guest": { "provider": "deepseek-official", "model": "deepseek-flash", "reasoningEffort": "high" },
+      "group": { "provider": "deepseek-official", "model": "deepseek-flash", "reasoningEffort": "high" },
+      "biliSummary": { "provider": "deepseek-official", "model": "deepseek-flash", "reasoningEffort": "high" }
+    },
+    "backgroundModels": {
+      "defaults": {
+        "api": { "provider": "deepseek-official", "model": "deepseek-flash" },
+        "fallback": "api",
+        "hostFallback": false,
+        "timeoutMs": 120000,
+        "maxTokens": "auto",
+        "retryTokens": 8000
+      },
+      "features": {
+        "extract": { "model": "astra", "reasoningEffort": "low", "cache": true },
+        "diary": { "model": "astra", "reasoningEffort": "medium", "cache": true },
+        "browse": { "model": "sol", "reasoningEffort": "low", "cache": false },
+        "videoWatch": { "model": "sol", "reasoningEffort": "medium", "cache": false, "fallback": "none", "timeoutMs": 180000 },
+        "import": { "route": "api" }
+      },
+      "tasks": {
+        "weekly": { "reasoningEffort": "medium" },
+        "biliPick": { "maxTokens": 1000 },
+        "biliReply": { "route": "api" }
+      }
+    }
+  }
+}

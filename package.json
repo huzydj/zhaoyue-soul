@@ -1,0 +1,38 @@
+{
+  "name": "zhaoyue-soul",
+  "version": "1.0.0-alpha.2",
+  "private": true,
+  "description": "Single-brain multi-device personal AI companion framework built on DeepSeek Harness (DSH) and evolved from dsh-fish-soul.",
+  "type": "module",
+  "license": "(MIT AND Apache-2.0)",
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1"
+  },
+  "workspaces": [
+    "packages/*",
+    "modules/desktop-companion",
+    "addons/*"
+  ],
+  "scripts": {
+    "postinstall": "node scripts/dsh/loop.mjs --install",
+    "loop:check": "node scripts/dsh/loop.mjs --check",
+    "demo": "node scripts/demo.mjs",
+    "init": "node scripts/init.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "start": "node scripts/start.mjs",
+    "test": "node scripts/run-tests.mjs",
+    "test:quick": "node scripts/run-tests.mjs --quick",
+    "sanitize-check": "node scripts/check-sanitize.mjs",
+    "room:voice": "node scripts/room.mjs voice",
+    "room:display": "node scripts/room.mjs display",
+    "check-snapshot": "node scripts/check-snapshot.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.4.0-rc.2",
+    "diff": "9.0.0",
+    "yaml": "2.9.1",
+    "@zhaoyue-soul/shared": "1.0.0-alpha.2",
+    "@zhaoyue-soul/core": "1.0.0-alpha.2",
+    "@zhaoyue-soul/desktop-companion": "1.0.0-alpha.2"
+  }
+}

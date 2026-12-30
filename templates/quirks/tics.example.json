@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "description": "热加载词包示例：可选语气与口癖（可按角色自由替换或清空）",
+  "tics": [
+    {
+      "id": "demo-soft-ack",
+      "enabled": true,
+      "name": "收到啦 / 懂了",
+      "howToPlay": "答应帮对方记事或确认指令时，自然简洁",
+      "meaning": "简短应答",
+      "triggers": [
+        "帮我记",
+        "拜托"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,132 @@
+zhaoyue-soul — Third-party notices and acknowledgments
+=====================================================
+
+Source licenses
+---------------
+
+LICENSE contains the MIT license for zhaoyue-soul and the upstream
+dsh-fish-soul attribution. The Apache-2.0 components and vendor notices
+below have their own terms. Keep these notices with the relevant files.
+
+dsh-fish-soul (Fish Soul)
+  https://github.com/Britneycode/dsh-fish-soul
+  MIT, as declared in the upstream README and package.json.
+  Copyright (c) 2026 Britneycode / dsh-fish-soul contributors
+  The persona, memory, daily activities and messaging integrations
+  evolved from this project.
+
+dsh-video-storyboard
+  https://github.com/SAOS-3624/dsh-video-storyboard
+  Copyright 2026 SAOS-3624
+  Apache License, Version 2.0 (LICENSE-APACHE-2.0)
+  Upstream notice https://github.com/SAOS-3624/dsh-video-storyboard/blob/main/NOTICE
+  The upstream grant covers its source code. Its demonstration images
+  and footage are excluded from this distribution. The full Apache
+  License is included locally in LICENSE-APACHE-2.0. Users are responsible
+  for obtaining permission for content they submit for processing.
+
+  The storyboard tool contract and bridge design informed the adaptation
+  in addons/deep-video/. The zhaoyue-soul contributors changed tool
+  registration, job handling and delivery to support the gateway, shared
+  video queues, owner checks and background viewing. The shared decoder
+  in packages/shared/video.mjs uses configurable limits for local files.
+
+  The entire addons/deep-video/ package and packages/shared/video.mjs
+  are distributed under Apache-2.0. That scope includes the project's
+  own extensions and tests. Model weights and FFmpeg binaries are
+  supplied separately.
+
+Third-party integrations and MIT notices
+----------------------------------------
+
+dsh-plugin-chatgpt-siwc
+  https://github.com/Fanch-hui/dsh-plugin-chatgpt-siwc
+  Copyright (c) 2026 DSH ChatGPT SIWC contributors
+  Adapted authentication, storage and provider code lives in
+  packages/soul-core/vendor/siwc/ with its license in LICENSE.txt.
+
+dsh-qq-bridge 1.4.2 (commit 93aa874)
+  https://github.com/Yuuyuko-uu/dsh-qq-bridge
+  Copyright (c) 2026 Yuuyuko-uu
+  packages/soul-core/lib/channels/vendor/qq-bridge.js contains
+  selected functions from lib/host.js and the full MIT notice.
+
+dsh-douyin-bridge 0.1.0 (commit 6e4bb7f)
+  https://github.com/pcmxiao/dsh-douyin-bridge
+  Copyright (c) 2026 dsh-douyin-bridge contributors
+  See addons/douyin/vendor/douyin-bridge/README.md for the source
+  mapping and changes, and LICENSE in that directory for the terms.
+
+douyin-im 1.1.0
+  https://github.com/zhinjs/douyin-im
+  Copyright (c) 2025-2026 Zhin.js contributors
+  addons/douyin/vendor/douyin-bogus.js includes the compiled
+  lib/anti-bot/aBogus.js helper. The license is preserved in
+  addons/douyin/vendor/LICENSE-douyin-im.txt.
+
+PixiJS 6.5.10
+  https://github.com/pixijs/pixijs/tree/v6.5.10
+  Copyright (c) 2013-2017 Mathew Groves, Chad Engler
+  modules/room-station/display/vendor/pixi.js is the published
+  pixi.js/dist/browser/pixi.min.js bundle. See pixi-LICENSE.txt in
+  the same directory and the notices embedded in the bundle.
+
+External runtime and assets
+---------------------------
+
+pixi-live2d-display 0.4.0
+  https://github.com/guansss/pixi-live2d-display/tree/v0.4.0
+  Copyright (c) 2020 Guan
+  Users supply dist/cubism4.min.js separately. See the adapter's
+  MIT license in the display vendor directory at
+  modules/room-station/display/vendor/pixi-live2d-display-LICENSE.txt.
+
+Live2D Cubism Web Framework
+  Copyright (C) Live2D Inc. All rights reserved.
+  https://github.com/guansss/CubismWebFramework/blob/master/LICENSE.md
+  https://www.live2d.com/eula/live2d-open-software-license-agreement_en.html
+  The adapter's Cubism 4 bundle incorporates framework code via the
+  upstream cubism submodule. The Live2D Open Software License and
+  applicable release terms govern that component. This repository
+  omits both the adapter bundle and the framework.
+
+DeepSeek Harness (DSH)
+  https://github.com/deepseek-ai/deepseek-harness
+  Copyright (c) 2026 DeepSeek
+  The host runtime, session format, tools and Web UI framework are
+  installed through npm. The @deepseek-ai/dsh package includes its
+  own MIT license.
+  scripts/dsh/agent-loop.patch modifies the project's npm-installed
+  @deepseek-ai/dsh-agent-loop at installation time. The original MIT
+  notice is retained in that package and in scripts/dsh/LICENSE-DSH.
+
+Live2D Cubism Core
+  Copyright (C) Live2D Inc. All rights reserved.
+  https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html
+  The room display requires a separately obtained Cubism Core runtime
+  (live2dcubismcore.min.js). Users supply this runtime and their own
+  licensed model files. See modules/room-station/display/model/README.md.
+
+No character art or model files are distributed in this preview.
+See LICENSE-ASSETS-NC for the scope of the code distribution.
+The source code licenses are listed above.
+
+Design Inspirations & Ecosystem References
+------------------------------------------
+We thank the following projects for ideas and compatible tools.
+- LockyBee/dsh-douyin-agent (https://github.com/LockyBee/dsh-douyin-agent)
+  — Reference for recognizing the current video while browsing.
+- Project-N-E-K-O/N.E.K.O (https://github.com/Project-N-E-K-O/N.E.K.O)
+  — Shared companion activities and game/screen awareness concepts.
+- moeru-ai/airi (https://github.com/moeru-ai/airi)
+  — Cross-device AI companion and desktop interaction architecture.
+- Open-LLM-VTuber (https://github.com/Open-LLM-VTuber/Open-LLM-VTuber)
+  — Voice barge-in, playback state feedback, and avatar integration ideas.
+- kiyotakali/Miru (https://github.com/kiyotakali/Miru)
+  — Proactive outreach cadence and perception boundary design.
+- NapNeko/NapCatQQ & NapCat-Docker (https://github.com/NapNeko/NapCatQQ)
+  — OneBot v11 QQ bridge ecosystem.
+- k2-fsa/sherpa-onnx, FunAudioLLM/SenseVoice, FunASR (SeACo-Paraformer /
+  ERes2NetV2), qwentts.cpp, and llama.cpp
+  — Optional local speech recognition, speaker verification, TTS, and edge LLM
+    backends.

@@ -1,0 +1,26 @@
+{
+  "stateDir": "./state",
+  "timeZone": "Asia/Shanghai",
+  "web": { "host": "127.0.0.1", "port": 3080, "trustedHosts": [] },
+  "dsh": { "bundles": {} },
+  "retrieval": {},
+  "localVideo": { "maxMiB": 32, "maxSeconds": 120 },
+  "model": {
+    "id": "deepseek-flash",
+    "baseURL": "https://api.deepseek.com/v1",
+    "api": "openai-completions",
+    "apiKeyEnv": "ZHAOYUE_API_KEY",
+    "contextWindow": 128000,
+    "maxTokens": 8192,
+    "input": ["text"]
+  },
+  "bridge": { "host": "127.0.0.1", "port": 17743 },
+  "core": {
+    "commandAliases": ["soul"],
+    "retrieval": { "ownerTopK": 3, "ownerCharBudget": 550, "ownerFallbackTopK": 2 },
+    "tools": { "sessionAllow": "master", "companionSlim": true },
+    "ownerBrain": { "route": "api", "backgroundSiwc": false }
+  },
+  "addons": {},
+  "room": {}
+}

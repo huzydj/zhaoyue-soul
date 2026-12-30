@@ -1,0 +1,4 @@
+# @zhaoyue-soul/core bundle patch: mounts the core plugin into a DSH profile.
+- insert:
+    - id: fish-soul
+      name: '@zhaoyue-soul/core'

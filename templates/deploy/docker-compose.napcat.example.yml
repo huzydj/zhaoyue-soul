@@ -1,0 +1,30 @@
+# Optional NapCatQQ (OneBot 11) sidecar for QQ channel support
+# Only needed if you want to connect QQ in addition to the built-in DSH Web Hub.
+# Prepare ZHAOYUE_NAPCAT_DIR outside the checkout before use. See docs/CHANNELS.md.
+
+services:
+  napcat:
+    image: mlikiowa/napcat-docker:latest
+    restart: unless-stopped
+    environment:
+      - ACCOUNT=${QQ_BOT_ACCOUNT:-}
+      - WSR_ENABLE=false
+      - WS_ENABLE=true
+      - NAPCAT_UID=${NAPCAT_UID:-1000}
+      - NAPCAT_GID=${NAPCAT_GID:-1000}
+      - TZ=Asia/Shanghai
+    ports:
+      # Bind to localhost only by default so the OneBot WS port is never exposed publicly
+      - "127.0.0.1:3001:3001"
+      - "127.0.0.1:6099:6099"
+    volumes:
+      - type: bind
+        source: "${ZHAOYUE_NAPCAT_DIR:?Select an absolute private NapCat directory}/config"
+        target: /app/napcat/config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ZHAOYUE_NAPCAT_DIR:?Select an absolute private NapCat directory}/qq"
+        target: /app/.config/QQ
+        bind:
+          create_host_path: false

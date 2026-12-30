@@ -1,0 +1,30 @@
+{
+  "stateDir": "../../state",
+  "bridge": { "enabled": true, "host": "127.0.0.1", "port": 17743 },
+  "room": {
+    "voice": {
+      "captureDevice": "default",
+      "playbackDevice": "default",
+      "modelsDir": "./voice/wake-models",
+      "keywordsFile": "./voice/keywords.example.txt",
+      "speakerVerification": {
+        "backend": "campplus",
+        "matchThreshold": 0.65,
+        "followThreshold": 0.65,
+        "followSeconds": 10,
+        "minWakeSec": 1.25,
+        "minFollowSec": 0.85
+      },
+      "brain2b": { "enabled": false },
+      "waitForSupplement": false,
+      "warmEmbedding": false
+    },
+    "display": {
+      "port": 0,
+      "assistantName": "Companion",
+      "workstationLabel": "Workstation",
+      "defaultPreset": "natural",
+      "subtitles": true
+    }
+  }
+}

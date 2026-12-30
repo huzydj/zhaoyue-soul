@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>房间语音 · 声音盲标</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#193536;--muted:#526c6b;--line:#d6e1dc;--pine:#176254;--tint:#e5f4ed;--paper:#fffefa}
+body{margin:0;background:#f2f5f1;color:var(--ink);font:16px/1.55 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:980px;margin:auto;padding:24px 22px 50px}
+h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:.02em}h2{font-size:17px}
+button,input,select,textarea{font:inherit;color:inherit}
+button,input[type=number],select{min-height:43px;border:1px solid #c6d5d0;background:#fff;border-radius:10px;padding:7px 12px;min-width:0}
+button,select,label{cursor:pointer;touch-action:manipulation}
+button:hover:not(:disabled){background:var(--tint);border-color:var(--pine)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #db8e47;outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+button.primary,button.primary:hover,button[aria-pressed=true],button[aria-pressed=true]:hover{color:white;background:var(--pine);border-color:var(--pine)}
+button.primary:hover,button[aria-pressed=true]:hover{background:#104e43}
+small,.note{font-size:13px;color:var(--muted)}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.between{justify-content:space-between}
+.mono,output,input[type=number]{font-variant-numeric:tabular-nums}
+.tag{color:var(--pine);background:var(--tint);padding:3px 9px;border-radius:9px;font-size:13px;font-weight:600}
+.track{height:6px;border-radius:8px;background:#d9e3de;overflow:hidden;margin:12px 0 16px}
+#bar{background:var(--pine);height:100%;width:0}
+.panel{border-radius:17px;background:var(--paper);border:1px solid var(--line);padding:18px;min-width:0}
+.layout{display:grid;grid-template-columns:1.15fr 1fr;gap:14px}
+.nav{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:8px;margin-bottom:14px}
+.nav select{width:100%}
+.clip{font-size:29px;font-weight:750;letter-spacing:.035em}
+#time{font-size:14px;color:var(--muted)}
+.player{display:flex;align-items:center;gap:9px;padding:7px 10px;margin:12px auto 6px;background:#eff5f1;border-radius:11px}
+.player button{min-height:36px;padding:3px 9px;font-size:14px}
+.player input{flex:1}.player output{font-size:12px;white-space:nowrap}
+.play{display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px;margin-top:14px}
+.play button{padding:7px 3px}
+.line{border-top:1px solid var(--line);margin:15px 0 10px}
+.trim{display:grid;grid-template-columns:auto minmax(55px,1fr) 96px auto;gap:9px;align-items:center;margin-top:7px}
+.trim input[type=number]{width:100%;padding:5px}
+.trim button{padding:6px 9px;font-size:14px}
+input[type=range]{min-width:0;width:100%;margin:0;min-height:38px;cursor:pointer}
+input{accent-color:var(--pine)}
+input[type=checkbox]{width:17px;height:17px;margin:0}
+.labels{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:16px 0}
+.labels button{display:flex;text-align:left;font-weight:650;align-items:center;gap:9px;padding:13px 9px}
+kbd{font:13px ui-monospace,monospace;border:1px solid #92a9a2;border-radius:6px;padding:2px 6px}
+.extras{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.extras label{font-size:14px;min-width:0}
+.extras select{display:block;width:100%;margin-top:5px;font-size:16px;padding:6px}
+.tools{margin-top:14px}
+.tools button{flex:1 1 auto}
+textarea{display:block;width:100%;padding:10px;margin:7px 0;background:#fafcf9;border:1px solid var(--line);border-radius:9px;resize:vertical}
+summary{cursor:pointer;color:var(--pine);font-size:14px}
+#message,#soundStatus,#storage{overflow-wrap:anywhere}
+#message{color:#115f4b;min-height:27px;margin-top:8px;font-size:15px}
+#message[data-warn=true],#storage[data-warn=true],#soundStatus[data-warn=true]{color:#9b3a17}
+[hidden]{display:none!important}
+@media(max-width:760px){
+ main{padding:14px 12px 36px}.layout{grid-template-columns:minmax(0,1fr);gap:11px}.panel{padding:13px}
+ .nav{grid-template-columns:1fr 1fr 1fr;margin-bottom:10px;gap:6px}.nav select{grid-column:1/-1;grid-row:1}
+ .nav button{font-size:15px;padding:6px 3px}h1{font-size:21px}.track{margin:8px 0 11px}
+ .trim{grid-template-columns:auto minmax(35px,1fr) 82px auto;gap:6px}.clip{font-size:25px}
+ .labels{margin:11px 0;gap:7px}.labels button{font-size:15px;padding:11px 8px}
+ .play{margin-top:10px}.play button{font-size:15px}.tools button{padding:6px 9px}
+}
+</style>
+</head>
+<body>
+<main>
+ <header class="row between">
+   <h1>房间语音 · 声音盲标</h1>
+   <span class="tag" id="progress" role="status">准备中</span>
+ </header>
+ <div class="track"><div id="bar"></div></div>
+ <nav class="nav" aria-label="切换片段">
+   <button id="prev">上一段</button>
+   <select id="jump" aria-label="按编号跳转"></select>
+   <button id="next">下一段</button>
+   <button id="pending">找未标</button>
+ </nav>
+ <div class="layout">
+   <section class="panel">
+     <div class="row between">
+       <span id="clip" class="clip mono"></span>
+       <span id="time" class="mono"></span>
+     </div>
+     <p class="note" id="range"></p>
+     <div class="play">
+       <button id="play" class="primary">▶ 听切片</button>
+       <button id="preview">试听选段</button>
+       <button id="full">听原音</button>
+     </div>
+     <div class="player">
+       <button id="toggle">播放</button>
+       <input type="range" id="seek" min="0" step="0.001" value="0" aria-label="回听进度">
+       <output class="mono" id="elapsed"></output>
+     </div>
+     <div class="row between note">
+       <span id="soundStatus" role="status">点击播放，切换片段时自动停下</span>
+       <output id="clock" aria-label="原音位置"></output>
+     </div>
+     <details style="margin-top:12px" id="trimPanel">
+       <summary>裁切有效区间　<span id="length" class="mono"></span></summary>
+       <p class="note" style="margin-top:8px">起止都按原音秒数填写。“取当前”使用播放器当前所在的位置。只调整标记，不改录音。</p>
+       <div class="trim">
+         <label for="start">起点</label><input id="left" type="range" step="0.01" aria-label="拖动起点">
+         <input id="start" type="number" inputmode="decimal" step="any">
+         <button id="startHere" disabled>取当前</button>
+       </div>
+       <div class="trim">
+         <label for="end">终点</label><input id="right" type="range" step="0.01" aria-label="拖动终点">
+         <input id="end" type="number" inputmode="decimal" step="any">
+         <button id="endHere" disabled>取当前</button>
+       </div>
+       <div class="row between"><button id="reset">恢复起止</button><small>调整后点“试听选段”复核</small></div>
+     </details>
+   </section>
+   <section class="panel">
+     <div class="row between"><h2>这段声音来自谁？</h2><span id="verdict" class="tag"></span></div>
+     <div class="extras">
+       <label>在对助手说话？<select id="addressed"><option value="">可不选</option><option value="y">是</option><option value="n">否</option></select></label>
+       <label>说话意图<select id="intent"><option value="">可不选</option><option value="interrupt">插话</option><option value="correct">改口</option><option value="ack">附和</option><option value="request">请求</option><option value="chat">聊天</option><option value="other">其他</option></select></label>
+     </div>
+     <div class="labels" id="labels"></div>
+     <div class="row between">
+       <label class="row"><input type="checkbox" id="advance" checked>标完跳到未标</label>
+       <button id="undo" disabled>撤销</button>
+     </div>
+     <p class="note" style="margin-top:9px">听不准可以选“不确定”。同时有人声和播放声，可标“混合”。不会自动播放下一段。</p>
+   </section>
+ </div>
+ <p id="message" role="status"></p>
+ <section class="panel">
+   <div class="row between"><h2>保存与交接</h2><small id="storage"></small></div>
+   <p class="note">离线使用，页面不上传数据。建议每次结束前导出。导出只含已标片段的编号、裁切和选择，不含音频。</p>
+   <div class="row tools">
+     <button class="primary" id="save">导出 JSON</button>
+     <button id="load">导入 JSON</button>
+     <input type="file" id="file" accept=".json,application/json" hidden>
+     <button id="copy">复制精简码</button>
+   </div>
+   <div id="codes" hidden>
+     <textarea rows="3" id="code" readonly aria-label="精简编号和标记"></textarea>
+     <p class="note" id="key"></p>
+   </div>
+   <details style="margin-top:12px"><summary>快捷键与标注说明</summary>
+     <p class="note">空格播放或暂停，C 听切片，F 听原音，P 试听选段，左右方向键切换，N 找未标，1 到 6 标记，U 撤销。[ 和 ] 分别取当前起点、终点。</p>
+     <p class="note">优先片段排在前面，同一段原音可以切成多个编号。原音从所选起点前两秒开始，可拖动查看整段。数据仅用于人工复核，页面不判定身份，也不会更新声纹模板。</p>
+   </details>
+ </section>
+</main>
+<script type="application/json" id="dataset">@@DATA@@</script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const kinds = [
+  ['self','本人','S'], ['other','他人','O'], ['playback','回声 / 播放','P'],
+  ['silence','无有效人声','N'], ['mixed','混合','M'], ['uncertain','不确定','U']
+];
+const labels = new Map(kinds.map(([key,name]) => [key,name]));
+const letters = new Map(kinds.map(([key,,letter]) => [key,letter]));
+const intents = new Set(Array.from($('intent').options, el => el.value));
+const {trial, clips, tracks, quick} = JSON.parse($('dataset').textContent);
+$('dataset').remove();
+const byId = new Map(clips.map(c => [c.id,c]));
+const order = clips.filter(c => !quick || c.priority === 0).sort((a,b) => a.priority - b.priority || a.id.localeCompare(b.id));
+if (quick) document.querySelector('h1').textContent = '房间语音 · 优先片段';
+const storageKey = 'zhaoyue:labels:v2:' + trial;
+let records = new Map(), current = order[0];
+let stream = null, timer = 0, context, cached;
+const undo = [];
+const seconds = n => Number(n.toFixed(6));
+const initial = c => ({id:c.id,event:c.event,label:'',start:c.start,end:c.end,addressed:null,intent:''});
+const record = () => records.get(current.id) || initial(current);
+const reviewed = () => clips.map(c => records.get(c.id)).filter(r => r?.label);
+function status(text, warn = false, id = 'message') {
+  $(id).textContent = text;
+  $(id).dataset.warn = warn;
+}
+function nextOpen(after) {
+  const start = after ? order.indexOf(after) + 1 : 0;
+  return order.slice(start).concat(order.slice(0,start)).find(c => !records.get(c.id)?.label);
+}
+function readRecords(input, drafts = false) {
+  if (input?.version !== 2 || input.trial !== trial || !Array.isArray(input.clips)) throw Error('版本或试录编号不匹配');
+  const incoming = new Map();
+  for (const row of input.clips) {
+    const c = byId.get(row?.id);
+    if (!c || row.event !== c.event || incoming.has(c.id) || (!labels.has(row.label) && !(drafts && row.label === '')) ||
+        !Number.isFinite(row.start) || !Number.isFinite(row.end) || row.start < c.clipStart || row.end > c.clipEnd ||
+        row.start >= row.end || (row.addressed != null && typeof row.addressed !== 'boolean') ||
+        !intents.has(row.intent ?? '')) throw Error('存在未知片段、重复编号或无效的标记和起止点');
+    incoming.set(c.id, {id:c.id,event:c.event,label:row.label,start:row.start,end:row.end,
+      addressed:row.addressed ?? null,intent:row.intent ?? ''});
+  }
+  return incoming;
+}
+function persist() {
+  try {
+    localStorage.setItem(storageKey,JSON.stringify({version:2,trial,clips:[...records.values()],last:current.id}));
+    status('已保存到当前浏览器',false,'storage');
+  } catch {
+    status('浏览器无法保存，请及时导出',true,'storage');
+  }
+}
+function checkpoint() {
+  undo.push({records:new Map(records), current});
+  if (undo.length > 100) undo.shift();
+  $('undo').disabled = false;
+  $('codes').hidden = true;
+}
+function edit(values) {
+  const old = record();
+  if (Object.keys(values).every(k => old[k] === values[k])) return;
+  checkpoint();
+  records.set(current.id,{...old,...values});
+  persist();
+}
+function progress() {
+  const count = order.filter(c => records.get(c.id)?.label).length;
+  $('progress').textContent = '已标 ' + count + ' / ' + order.length;
+  $('bar').style.width = (100 * count / order.length) + '%';
+  $('pending').disabled = count === order.length;
+  $('save').disabled = $('copy').disabled = !reviewed().length;
+  $('jump').replaceChildren(...order.map(c => {
+    const verdict = labels.get(records.get(c.id)?.label);
+    return new Option(c.id + '　' + (verdict || '未标') + (c.priority === 0 ? '　优先' : ''),c.id);
+  }));
+  $('jump').value = current.id;
+  const index = order.indexOf(current);
+  $('prev').disabled = index === 0;
+  $('next').disabled = index === order.length - 1;
+  $('verdict').textContent = labels.get(record().label) || '未标';
+  for (const btn of $('labels').children) btn.setAttribute('aria-pressed',String(btn.value === record().label));
+}
+function renderBounds(selection = record()) {
+  for (const [field,slider] of [['start','left'],['end','right']]) {
+    for (const el of [$(field),$(slider)]) {
+      el.min = current.clipStart;
+      el.max = current.clipEnd;
+      el.value = selection[field];
+    }
+  }
+  $('length').textContent = (selection.end - selection.start).toFixed(3) + ' 秒';
+}
+function show(c, save = true) {
+  if (!c) return;
+  current = c;
+  prepare('play');
+  $('clip').textContent = c.id;
+  $('time').textContent = c.time;
+  $('range').textContent = '切片 ' + c.clipStart.toFixed(3) + ' – ' + c.clipEnd.toFixed(3) + ' 秒　原音 ' + c.duration.toFixed(2) + ' 秒';
+  const row = record();
+  $('addressed').value = row.addressed == null ? '' : row.addressed ? 'y' : 'n';
+  $('intent').value = row.intent;
+  renderBounds();
+  progress();
+  if (save) persist();
+}
+function go(c) {
+  status('');
+  show(c);
+}
+function mark(label) {
+  const id = current.id;
+  edit({label});
+  const pending = nextOpen();
+  show($('advance').checked && pending ? pending : current);
+  status(id + ' 已标为“' + labels.get(label) + '”' + (!pending ? '。本页已标完，请导出保存。' : ''));
+}
+for (const [i,[value,name]] of kinds.entries()) {
+  const btn = document.createElement('button'), key = document.createElement('kbd');
+  key.textContent = i + 1;
+  btn.append(key,name);
+  btn.value = value;
+  btn.onclick = () => mark(value);
+  $('labels').append(btn);
+}
+$('undo').onclick = () => {
+  const last = undo.pop();
+  if (!last) return;
+  records = last.records;
+  $('undo').disabled = undo.length === 0;
+  $('codes').hidden = true;
+  show(last.current);
+  status('已撤销上一次修改');
+};
+$('prev').onclick = () => go(order[order.indexOf(current)-1]);
+$('next').onclick = () => go(order[order.indexOf(current)+1]);
+$('pending').onclick = () => go(nextOpen(current));
+$('jump').onchange = e => go(byId.get(e.target.value));
+$('addressed').onchange = e => edit({addressed:e.target.value ? e.target.value === 'y' : null});
+$('intent').onchange = e => edit({intent:e.target.value});
+
+// All positions are original seconds. No URL is ever fetched, even in an isolated viewer.
+function position() {
+  if (!stream.node) return stream.at;
+  return Math.min(stream.end,stream.at + context.currentTime - stream.started);
+}
+function tick() {
+  const at = position(), elapsed = Math.max(0,at - stream.begin);
+  $('seek').value = elapsed;
+  $('elapsed').textContent = elapsed.toFixed(2) + ' / ' + (stream.end-stream.begin).toFixed(2) + ' 秒';
+  $('clock').textContent = '原音位置 ' + at.toFixed(3) + ' 秒';
+  $('toggle').textContent = stream.node ? '暂停' : stream.loading ? '取消' : at >= stream.end ? '重播' : '播放';
+}
+function pause() {
+  clearInterval(timer);
+  if (!stream) return;
+  const node = stream.node;
+  // Invalidate any pending decode or late onended callback on seek or navigation.
+  stream = {...stream,at:position(),node:null,loading:false};
+  if (node) { node.onended = null; node.stop(); node.disconnect(); }
+  tick();
+}
+function prepare(kind) {
+  pause();
+  const c = current, r = record(), full = kind === 'full', cut = kind === 'preview';
+  const begin = full ? 0 : cut ? r.start : c.clipStart;
+  const end = full ? c.duration : cut ? r.end : c.clipEnd;
+  const from = full ? Math.max(0,r.start-2) : begin;
+  stream = {kind,begin,end,from,at:from};
+  $('seek').max = end-begin;
+  $('startHere').disabled = $('endHere').disabled = false;
+  status((tracks ? '内嵌试听' : '内嵌 WAV') + ' · ' + (full ? '原音上下文' : cut ? '选定区间' : '完整切片'),false,'soundStatus');
+  tick();
+}
+async function resume() {
+  const s = stream;
+  if (s.at >= s.end) s.at = s.from;
+  s.loading = true;
+  tick();
+  let timeout;
+  try {
+    context ??= new (window.AudioContext || window.webkitAudioContext)();
+    await Promise.race([context.resume(), new Promise((_,reject) => {
+      timeout = setTimeout(() => reject(new Error('blocked')),3000);
+    })]);
+    if (stream !== s) return;
+    const url = tracks ? tracks[current.event] : current.full;
+    if (!/^data:audio\/(?:wav|ogg);base64,/.test(url)) throw new Error('missing');
+    if (cached?.event !== current.event) {
+      const bytes = Uint8Array.from(atob(url.slice(url.indexOf(',')+1)),x=>x.charCodeAt(0));
+      const buffer = await context.decodeAudioData(bytes.buffer);
+      if (stream !== s) return;
+      cached = {event:current.event,buffer};
+    }
+    const node = context.createBufferSource();
+    node.buffer = cached.buffer;
+    node.connect(context.destination);
+    node.onended = () => {
+      node.disconnect();
+      if (s !== stream) return;
+      clearInterval(timer);
+      s.node = null;
+      s.at = s.end;
+      tick();
+    };
+    s.started = context.currentTime;
+    node.start(0,s.at,s.end-s.at);
+    s.node = node;
+    timer = setInterval(tick,40);
+  } catch (err) {
+    if (s !== stream) return;
+    const unsupported = err.name === 'EncodingError';
+    status(unsupported ? '当前浏览器无法解码，请用 Chrome 或 Edge 打开 WAV 内嵌版。' :
+      '预览器未能启动声音。请用 Chrome 或 Edge 直接打开此 HTML 文件。',true,'soundStatus');
+  } finally {
+    clearTimeout(timeout);
+    s.loading = false;
+    if (stream === s) tick();
+  }
+}
+function play(kind) { prepare(kind); resume(); }
+$('toggle').onclick = () => stream.node || stream.loading ? pause() : resume();
+$('seek').oninput = e => {
+  const at = Number(e.target.value);
+  const playing = stream.node || stream.loading;
+  pause();
+  stream.at = Math.min(stream.end,stream.begin + at);
+  tick();
+  if (playing && stream.at < stream.end) resume();
+};
+window.addEventListener('pagehide',pause);
+for (const id of ['play','preview','full']) $(id).onclick = () => play(id);
+function changeBound(field, number) {
+  const row = {...record(),[field]:number};
+  if (!Number.isFinite(number) || row.start < current.clipStart || row.end > current.clipEnd || row.start >= row.end) {
+    renderBounds();
+    status('起点和终点须在切片内，起点要早于终点。',true);
+    return;
+  }
+  pause();
+  edit({[field]:number});
+  if (stream.kind === 'preview') prepare('preview');
+  renderBounds();
+  status('已调整有效区间。');
+}
+for (const [field,slider] of [['start','left'],['end','right']]) {
+  $(field).onchange = e => changeBound(field,e.target.valueAsNumber);
+  $(slider).oninput = e => { $(field).value = e.target.value; };
+  $(slider).onchange = e => changeBound(field,e.target.valueAsNumber);
+  $(field+'Here').onclick = () => changeBound(field,Math.min(current.clipEnd,Math.max(current.clipStart,seconds(position()))));
+}
+$('reset').onclick = () => {
+  pause();
+  edit({start:current.start,end:current.end});
+  if (stream.kind === 'preview') prepare('preview');
+  renderBounds();
+  status('已恢复初始起止。');
+};
+
+$('save').onclick = () => {
+  const data = {version:2,trial,clips:reviewed()};
+  const link = document.createElement('a');
+  link.download = 'labels-v2-' + String(trial).replace(/[^\w.-]/g,'_') + '.json';
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href),30000);
+  status('已请求导出 ' + data.clips.length + ' 段，请确认文件已保存。');
+};
+$('load').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  pause();
+  try {
+    if (file.size > 4*1024*1024) throw Error('导入文件过大');
+    const incoming = readRecords(JSON.parse(await file.text()));
+    if (!incoming.size) throw Error('没有已标片段');
+    if ([...incoming.keys()].some(id => records.has(id)) && !confirm('导入会替换同编号的已有标记，其他片段保留。继续吗？')) return;
+    checkpoint();
+    for (const [id,row] of incoming) records.set(id,row);
+    show(nextOpen() || current);
+    status('已导入 ' + incoming.size + ' 段。');
+  } catch (error) {
+    status('未导入。' + (error instanceof SyntaxError ? 'JSON 格式无效。' : error.message),true);
+  }
+};
+$('key').textContent = kinds.map(([,name,key]) => key+' '+name).join('，') + '。精简码仅含编号和类别，调整起止或填写可选项后请同时导出 JSON。';
+$('copy').onclick = async () => {
+  const text = reviewed().map(r => r.id+'='+letters.get(r.label)).join(' ');
+  $('codes').hidden = false;
+  $('code').value = text;
+  try {
+    await navigator.clipboard.writeText(text);
+    status('已复制精简码。');
+  } catch {
+    $('code').focus();
+    $('code').select();
+    status('精简码已选中，请复制下方文字。');
+  }
+};
+document.addEventListener('keydown', e => {
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.isComposing ||
+      ['INPUT','TEXTAREA','SELECT','AUDIO'].includes(e.target.tagName)) return;
+  const key = e.key.toLowerCase();
+  const action = {arrowleft:'prev',arrowright:'next',n:'pending',u:'undo',f:'full',c:'play',p:'preview','[':'startHere',']':'endHere'}[key];
+  if (key === ' ') {
+    e.preventDefault();
+    $('toggle').click();
+  } else if (/^[1-6]$/.test(key)) {
+    e.preventDefault();
+    mark(kinds[Number(key)-1][0]);
+  } else if (action) {
+    e.preventDefault();
+    $(action).click();
+  }
+});
+try {
+  const raw = localStorage.getItem(storageKey);
+  if (raw) {
+    const previous = JSON.parse(raw);
+    records = readRecords(previous,true);
+    current = order.find(c=>c.id === previous.last) || current;
+  }
+  status('进度保存在当前浏览器',false,'storage');
+} catch {
+  status('未恢复本地进度，请使用导入或导出',true,'storage');
+}
+show(records.has(current.id) && !record().label ? current : nextOpen() || current,false);
+</script>
+</body>
+</html>

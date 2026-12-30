@@ -1,0 +1,47 @@
+{
+  "masterQqUin": "",
+  "ownerBrain": {
+    "route": "api",
+    "backgroundSiwc": false
+  },
+  "backgroundModels": {},
+  "behavior": {
+    "toolProgress": true,
+    "slowToolAck": true,
+    "slowToolAckMs": 6000,
+    "slowToolAckText": "等我查一下~"
+  },
+  "qq": {
+    "enabled": false,
+    "wsUrl": "ws://127.0.0.1:3001",
+    "accessToken": ""
+  },
+  "bili": {
+    "enabled": false,
+    "masterUid": ""
+  },
+  "douyin": {
+    "enabled": false
+  },
+  "voice": {
+    "enabled": false,
+    "speak": "mirror"
+  },
+  "proactive": {
+    "enabled": false
+  },
+  "embedding": {
+    "enabled": false
+  },
+  "sessions": {
+    "defaultPermissionPreset": "auto",
+    "replyTarget": "source"
+  },
+  "tools": {
+    "sessionAllow": "master",
+    "companionSlim": true
+  },
+  "memory": {
+    "autoExtract": false
+  }
+}

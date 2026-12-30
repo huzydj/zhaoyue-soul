@@ -1,0 +1,12 @@
+{
+  "name": "@zhaoyue-soul/web-search-routing",
+  "version": "1.0.0-alpha.2",
+  "private": true,
+  "type": "module",
+  "main": "./index.mjs",
+  "license": "MIT",
+  "description": "Multi-provider web search fallback routing (Parallel -> Tavily) and local page extractor for zhaoyue-soul.",
+  "dependencies": {
+    "@zhaoyue-soul/shared": "1.0.0-alpha.2"
+  }
+}

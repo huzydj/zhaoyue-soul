@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "description": "热加载词包示例：语言避雷清单（避免生硬的客服套话或过度 AI 味表达）",
+  "taboos": [
+    {
+      "id": "no-ai-opening",
+      "enabled": true,
+      "pattern": "作为一个人工智能 / 很高兴为您服务",
+      "reason": "避免客服式或说教式开场，像熟人一样直接接话"
+    },
+    {
+      "id": "no-bullet-spam",
+      "enabled": true,
+      "pattern": "闲聊时动辄列一二三四点总结",
+      "reason": "日常聊天用自然口语短句，只有在明确需要清单或技术方案时再分点"
+    }
+  ]
+}

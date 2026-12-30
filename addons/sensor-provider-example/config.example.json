@@ -1,0 +1,16 @@
+{
+  "dbFile": "/path/to/homeassistant/home-assistant_v2.db",
+  "staleAfterMinutes": 90,
+  "sensors": {
+    "temperature": {
+      "entityId": "sensor.living_room_temperature",
+      "label": "Room Temperature",
+      "unit": "°C"
+    },
+    "humidity": {
+      "entityId": "sensor.living_room_humidity",
+      "label": "Room Humidity",
+      "unit": "%"
+    }
+  }
+}

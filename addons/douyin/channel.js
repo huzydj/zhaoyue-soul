@@ -1,0 +1,1224 @@
+import { sleepAbortable, fishSoulDir, getKv, setKv, BROWSER_KINDS, detectBrowsers, pickBrowser } from '@zhaoyue-soul/core/channel-kit';
+import { DouyinInbox } from './inbox.js';
+import {
+	parseSingleConversation, isSingleConversation, conversationIdentity,
+	senderBelongsToConversation
+} from '@zhaoyue-soul/shared/douyin';
+/**
+ *  抖音小号：专用浏览器（Edge / Chrome …，CDP 控制）+ 网页版私信渠道。
+ *
+ *  - 浏览器用插件自己的 profile（$DSH_HOME/fish-soul/douyin-browser/<浏览器>），和你平时用的浏览器互不影响；
+ *    登录就在这个窗口里扫码，登录态留在 profile 里；
+ *  - 你自己把窗口 / 标签页关了 = 暂停（不会自己再弹出来），设置页点「启动」才恢复；
+ *    浏览器崩了会自动重连，最多 3 次（每次间隔 30 秒），再不行就停下等你点；
+ *  - 私信没有推送：每 30–60 秒（随机）看一眼会话列表，有未读 / 有变化的会话进去读最近 20 条，
+ *    和上次读到的窗口对比，只把新消息交给网关；第一次见到的会话只记基线（有未读的话补最后几条）；
+ *  - 认人只能靠会话里显示的名字（网页版拿不到抖音号）；进会话读消息会把消息标成已读；
+ *  - 页面结构自检（canary）：启动时 / 每 6 小时 / 连续失败 3 次后跑一遍，抖音改版认不出页面时
+ *    先停掉自动回复，设置页标红，并在 QQ 上提醒主人一次。
+ */
+import { createHash } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { getBrowser } from './vendor/douyin-bridge/browser.mjs';
+import { HOOK_SOURCE, setCacheFile, startCollector } from './vendor/douyin-bridge/douyin-api.mjs';
+import { COMMENT_BRIDGE_SOURCE } from './vendor/douyin-bridge/douyin-comment.js';
+import { checkLogin, dmList, readDM, sendDM, sendEmoji, sendImage } from './vendor/douyin-bridge/douyin-dm.mjs';
+import { knownEmojiNames } from './vendor/douyin-bridge/media.mjs';
+import { canary } from './vendor/douyin-bridge/selectors.mjs';
+import { PARK_LEFT, parkWindow, showWindow, ensurePanel } from './vendor/douyin-bridge/douyin-panel.mjs';
+import { parseTime } from './vendor/douyin-bridge/douyin-util.mjs';
+
+export const DOUYIN_HOME = 'https://www.douyin.com/';
+const DEFAULT_PORT = 47890;
+const CRASH_RETRY_MS = 30_000;
+const CRASH_MAX = 3;
+const CRASH_WINDOW_MS = 10 * 60_000;
+const LOCK_MAX_MS = 4 * 60_000;
+const POLL_TIMEOUT_MS = 3 * 60_000;
+const CANARY_EVERY_MS = 6 * 3600_000;
+/** #72：自检没过 → 刷新页面自救的冷却（页面真改版时别一直刷） */
+const REFRESH_COOLDOWN_MS = 10 * 60_000;
+const READ_LIMIT = 20;
+const MAX_READS_PER_POLL = 5;
+const RECENT_MS = 15 * 60_000;
+const WINDOW_KEEP = 30;
+const INJECT_ON_FIRST_READ = 3;
+/**
+ * 抖音私信/群聊身份：一键回退开关。
+ *
+ * 现在有真正的身份机制了（会话 ID + 自己的 uid → 推出对端，见 @zhaoyue-soul/shared/douyin），
+ * 所以这里**关闭**。身份是否可用不再靠这个常量，而是按证据判断：
+ * 不知道自己的 uid、或某次读取拿不到会话 ID，都会就地拒绝处理/发送（见 identityReady）。
+ *
+ * 留这个开关是为了出事时能立刻退回「全停」而不用改逻辑 —— 设成 true 就恢复成
+ * 之前那种「私信一律隔离、不处理不发送」的保守状态。
+ */
+export const DOUYIN_IDENTITY_BLOCKED = false;
+
+const errText = (e) => String(e instanceof Error ? e.message : e);
+const sha1 = (s) => createHash('sha1').update(String(s)).digest('hex');
+
+/** 会话列表里的时间（"03:27" / "5分钟前" / "昨天" / "10月16日"）→ 毫秒，认不出返回 0。 */
+export function convTimeMs(s, now = new Date()) {
+	const t = String(s ?? '').trim();
+	const m = /^(\d{1,2}):(\d{2})$/.exec(t);
+	if (m) {
+		const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), Number(m[1]), Number(m[2]));
+		if (d.getTime() > now.getTime() + 60_000) d.setDate(d.getDate() - 1);
+		return d.getTime();
+	}
+	return Date.parse(parseTime(t, now) || '') || 0;
+}
+
+/** 抖音私信里一条消息的指纹（对比窗口用）：谁发的 + 正文 + 媒体（图片地址去掉会变的签名参数）。 */
+export function messageFingerprint(m) {
+	const media = m?.media ?? {};
+	let src = String(media.data || media.src || '');
+	if (src.startsWith('data:')) src = sha1(src).slice(0, 16);
+	else {
+		const i = src.indexOf('/obj/');
+		src = (i >= 0 ? src.slice(i) : src).split('?')[0].slice(-60);
+	}
+	return sha1([m?.fromMe ? 'me' : 'peer', String(m?.text ?? '').trim().slice(0, 120), m?.type ?? '', src, media.name ?? '', m?.shareAweme ?? ''].join('|')).slice(0, 16);
+}
+
+/**
+ * 这次读到的消息（旧 → 新）里，哪些是上次窗口之后新来的。
+ * 对齐办法：在这次的列表里找上次窗口最后几条（最多 3 条）连续出现的位置，之后的就是新的；
+ * 对不上（中间来了 20 条以上，窗口整个滚走了）就把末尾不在上次窗口里的那一段当新的（调用方再限条数）。
+ * @param {string[]} prev 上次的指纹窗口
+ * @param {string[]} cur 这次的指纹
+ * @returns {number} 新消息从 cur 的哪个下标开始（cur.length = 没有新消息）
+ */
+export function newFrom(prev, cur) {
+	if (!Array.isArray(prev) || prev.length === 0) return 0;
+	const tail = prev.slice(-3);
+	for (let L = tail.length; L >= 1; L--) {
+		const want = tail.slice(-L);
+		for (let j = cur.length - 1; j >= L - 1; j--) {
+			let ok = true;
+			for (let k = 0; k < L; k++) if (cur[j - k] !== want[want.length - 1 - k]) { ok = false; break; }
+			if (ok) return j + 1;
+		}
+	}
+	const known = new Set(prev);
+	const i = cur.findIndex((h, idx) => !known.has(h) && cur.slice(idx).every((x) => !known.has(x)));
+	return i < 0 ? cur.length : i;
+}
+
+/**
+ * 每个指纹在列表里是第几次出现（从 0 数）：['a','b','a','a'] → [0,0,1,2]。
+ * 拼进没有 seq 的 messageId，让连发的同一句话 ID 不同（否则网关按 ID 去重会吞掉后几条）。
+ * @param {string[]} prints
+ * @returns {number[]}
+ */
+export function occurrenceIndexes(prints) {
+	const seen = new Map();
+	return (prints ?? []).map((p) => {
+		const n = seen.get(p) ?? 0;
+		seen.set(p, n + 1);
+		return n;
+	});
+}
+
+/**
+ * 这个会话是不是群聊：接口里的会话类型 = 2、会话 ID 不是单聊的 0:1:xxx:yyy 形状、
+ * 对方的消息来自两个以上不同的人，或者设置页「抖音群聊」里填了这个会话名。
+ */
+export function isGroupConversation(msgs, { name = '', groups = [] } = {}) {
+	if (groups.includes(String(name).trim())) return true;
+	const peers = new Set();
+	for (const m of msgs ?? []) {
+		if (!m) continue;
+		if (Number(m.convType) === 2) return true;
+		const cid = String(m.convId ?? '');
+		if (cid !== '' && /^\d+:\d+:/.test(cid) && !/^0:1:/.test(cid)) return true;
+		if (!m.fromMe) {
+			const who = String(m.senderId || m.secUid || m.senderName || '');
+			if (who !== '') peers.add(who);
+		}
+	}
+	return peers.size >= 2;
+}
+
+/**
+ * 群聊里这条是谁说的：有昵称用昵称（和私信里一样按名字认人，同一个人私信 / 群聊归到一起）；
+ * 只有发送者 ID 就查这个群之前对上过的昵称，再不行用「群友 + ID 后四位」。
+ */
+export function groupSender(m, members = {}) {
+	const id = String(m?.senderId || m?.secUid || '');
+	const name = String(m?.senderName ?? '').trim() || (id !== '' ? String(members[id] ?? '').trim() : '');
+	if (name !== '') return { userId: name, nickname: name };
+	if (id !== '') return { userId: `uid:${id}`, nickname: `群友${id.slice(-4)}` };
+	return { userId: '', nickname: '' };
+}
+
+/** 一条抖音私信 → 入站消息（与 QQ 的 normalizeMessageEvent 同形）。不该当消息的返回 null。群聊按发送者分人。 */
+export function normalizeDouyinMessage(m, { name, timeMs, messageId, group = false, members = {}, identity = '', convId = '' }) {
+	if (!m || m.fromMe || m.system || m.unsupported) return null;
+	const media = m.media ?? {};
+	const images = [];
+	const links = [];
+	let text = String(m.text ?? '').trim();
+	if (m.type === 'image') {
+		const src = String(media.data || media.src || '');
+		if (src) images.push({ url: src });
+		text = '【图片】';
+	} else if (m.type === 'emoji') {
+		const n = String(media.name ?? '').trim();
+		// 表情的图**一并推给模型**：她得先"看见"这张表情，才会想着收藏 / 以后发出来。
+		// 带名字的（面板里的比心 / 捂脸…）以前只变成一行 [比心] 文本，模型看不到图。
+		// 标成表情则是给收藏那条路认 —— 收藏时优先挑表情，面板上也能认出来。
+		const src = String(media.data || media.src || '');
+		if (src) images.push({ url: src, sticker: true });
+		if (n) text = `[${n}]`;
+		else text = '【表情】';
+	} else if (m.type === 'voice') {
+		text = `【语音${media.seconds ? ` ${media.seconds} 秒` : ''}（听不了）】`;
+	} else {
+		text = text.replace(/【/g, '〔').replace(/】/g, '〕');
+	}
+	if (m.shareAweme) {
+		links.push(`https://www.douyin.com/video/${m.shareAweme}`);
+		if (!/分享/.test(text)) text = `【分享视频】${text}`;
+	}
+	if (text === '' && images.length === 0) return null;
+	if (group) {
+		const who = groupSender(m, members);
+		// 认不出是谁说的（DOM 里的媒体消息、接口没带发送者）：不能把整个群当成一个人，丢掉
+		if (who.userId === '') return null;
+		return {
+			channel: 'douyin',
+			chatType: 'group',
+			channelId: `douyin-group:${name}`,
+			targetId: name,
+			groupId: name,
+			userId: who.userId,
+			nickname: who.nickname,
+			// 群聊的「会话名」是整个群，不是发言的人 —— 跟私信的语义对齐，出口不用改
+			peerName: name,
+			subType: '',
+			messageId,
+			mentioned: false,
+			replyId: null,
+			text: text.slice(0, 1000),
+			images,
+			links,
+			timeMs
+		};
+	}
+	// 🔴 单聊认人：优先用**接口给的 senderId**（真实数字 ID，改名也不变），
+	//    拿不到才退回会话名。
+	//
+	//    以前这里硬编码 `userId: name`（会话名 = 抖音昵称），于是「主人是谁」靠昵称比对 ——
+	//    主人一改昵称就认不出来，别人起个同名就能冒充。实测（2026-11-08）接口路**是给
+	//    senderId 的**（如 7702399256389125000），只有 DOM 路没有。所以能稳就稳。
+	//
+	//    ⚠️ 必须是 `uid:<id>` 这个格式，**不能是裸 id** —— 群聊那条路
+	//       （groupSender）早就用 `uid:<id>` 存 douyin_uid 了。格式不一致的话，
+	//       同一个人在群里是 `uid:7702399256389125000`、在私信里是 `7702399256389125000`，
+	//       会被当成两个人，各记一套记忆。
+	//
+	//    ⚠️ `channelId` **仍然按会话名**：私信面板是按名字打开会话的，
+	//    改成 ID 会导致 sendDM/enterChat 全部找不到人。这两件事必须分开：
+	//    认人用 ID，找会话用名字。
+	// 认人只认会话身份（`douyin:<对方uid>`）。昵称、以及单条消息的 senderId 都**不再**
+	// 当作身份：前者可被同名冒充，后者无法证明属于当前会话（见 docs/douyin-identity-validation.md）。
+	// 拿不到会话身份时返回 null —— 上层会把这条当成「身份未验证」隔离，而不是猜一个。
+	if (identity === '') return null;
+	const sid = String(m?.senderId ?? '').trim();
+	return {
+		channel: 'douyin',
+		chatType: 'private',
+		// 单聊隔离键必须用已核验身份（douyin:<uid>），绝不按展示昵称复用批次/会话/收件箱，避免同名串私信；
+		// 展示名留在 peerName，供 UI 出站打开会话并配合 convId 强校验。
+		channelId: identity,
+		targetId: name,
+		groupId: null,
+		userId: identity,
+		nickname: name,
+		peerName: name,
+		// 会话 ID（`0:1:uidA:uidB`）—— 发送前用它校验目标，不用昵称。
+		convId,
+		senderId: sid,
+		subType: '',
+		messageId,
+		mentioned: true,
+		replyId: null,
+		text: text.slice(0, 1000),
+		images,
+		links,
+		timeMs
+	};
+}
+
+/**
+ * 专用浏览器的生命周期。所有会动页面的操作都走 exclusive()（一次只做一件事）。
+ */
+export class DouyinHost {
+	/**
+	 * @param {object} deps
+	 * @param {import('node:sqlite').DatabaseSync} deps.db
+	 * @param {() => object} deps.getConfig 返回 config.douyin
+	 * @param {(level: string, msg: string) => void} [deps.log]
+	 * @param {(key: string, text: string|null) => void} [deps.notify]
+	 * @param {(browser: object) => Promise<any>} [deps.openPanel] 打开私信面板（测试里换假的）
+	 */
+	constructor({ db, getConfig, log, notify, port, profileRoot, detect = detectBrowsers, launch = getBrowser, openPanel = ensurePanel } = {}) {
+		this.db = db;
+		this.getConfig = getConfig;
+		this.log = log ?? (() => {});
+		this.notify = notify ?? (() => {});
+		this.port = Number(port ?? process.env.FISH_SOUL_DOUYIN_PORT ?? DEFAULT_PORT) || DEFAULT_PORT;
+		this.profileRoot = profileRoot ?? join(fishSoulDir(), 'douyin-browser');
+		this.detect = detect;
+		this.launch = launch;
+		this.openPanel = openPanel;
+		this.browser = null;
+		this.info = null;
+		this.browsers = null;
+		this.state = 'stopped';
+		this.lastError = '';
+		this.loggedIn = null;
+		this.stopCollector = null;
+		this.targetGoneAt = 0;
+		this.exitZeroAt = 0;
+		this.crashes = [];
+		this.retryTimer = null;
+		this.starting = null;
+		this.lifecycle = new AbortController();
+		this.signal = this.lifecycle.signal;
+		this.lock = Promise.resolve();
+		this.busy = '';
+		this.cacheReady = false;
+		this.windowShown = false; // 后台模式下，设置页点了「显示一下」
+	}
+
+	/** 窗口模式：background = 停在屏幕外不打扰（默认），visible = 跟普通窗口一样。 */
+	windowMode() {
+		return this.getConfig()?.window === 'visible' ? 'visible' : 'background';
+	}
+
+	effectiveWindowMode() {
+		return this.windowMode() === 'visible' || this.windowShown ? 'visible' : 'background';
+	}
+
+	/** 后台模式下把窗口停回屏幕外（已经停好的不动）。 */
+	async tidyWindow() {
+		if (!this.running || this.effectiveWindowMode() !== 'background') return false;
+		try { return await parkWindow(this.browser); } catch { return false; }
+	}
+
+	/** 设置页「显示一下」：挪回屏幕里，直到点「藏起来」。 */
+	async showWindow() {
+		this.windowShown = true;
+		if (!this.running) return false;
+		try { return await showWindow(this.browser); } catch (error) {
+			this.log('warn', `[fish-soul] 抖音浏览器窗口挪不回来：${errText(error)}`);
+			return false;
+		}
+	}
+
+	/** 设置页「藏起来」/ 换回后台模式。 */
+	async hideWindow() {
+		this.windowShown = false;
+		return this.tidyWindow();
+	}
+
+	get paused() {
+		return getKv(this.db, 'douyin.browser.paused', false) === true;
+	}
+
+	setPaused(v, why = '') {
+		setKv(this.db, 'douyin.browser.paused', v === true);
+		if (v === true) setKv(this.db, 'douyin.browser.pausedWhy', why);
+	}
+
+	get disposed() { return this.signal.aborted; }
+
+	get running() {
+		return !this.disposed && this.state === 'running' && this.browser !== null && this.browser.isAlive();
+	}
+
+	browserPref() {
+		const b = this.getConfig()?.browser ?? {};
+		return { kind: String(b.kind ?? 'edge') || 'edge', customPath: String(b.customPath ?? '').trim() };
+	}
+
+	async rescan() {
+		try { this.browsers = await this.detect(); } catch (error) {
+			this.browsers = [];
+			this.log('warn', `[fish-soul] 找浏览器失败：${errText(error)}`);
+		}
+		return this.browsers;
+	}
+
+	async listBrowsers() {
+		if (this.browsers === null) await this.rescan();
+		return this.browsers;
+	}
+
+	extraArgs() {
+		const args = ['--mute-audio'];
+		// 后台模式：一启动就在屏幕外（命令行位置不会被浏览器夹回屏幕里），不闪一下
+		if (this.effectiveWindowMode() === 'background') args.push(`--window-position=${PARK_LEFT},0`);
+		const env = String(process.env.FISH_SOUL_DOUYIN_ARGS ?? '').trim();
+		// 按「空格 + --」切，参数值里可以带空格（例如 --host-resolver-rules=MAP a b）
+		if (env !== '') args.push(...env.split(/\s+(?=--)/).map((a) => a.trim()).filter((a) => a.startsWith('--')));
+		return args;
+	}
+
+	/**
+	 * 启动（或连上已经在跑的）专用浏览器。resume=true 表示用户点了「启动」：清掉暂停标记。
+	 * 用户关窗口后的暂停状态下，自动流程（插件启动、定时器）不会把窗口再弹出来。
+	 */
+	async start({ resume = false } = {}) {
+		if (this.disposed || this.getConfig()?.enabled === false) return false;
+		if (resume) { this.setPaused(false); this.crashes = []; }
+		if (this.paused) { this.state = 'paused'; return false; }
+		if (this.running) return true;
+		this.starting ??= this.doStart().finally(() => { this.starting = null; });
+		return await this.starting;
+	}
+
+	async doStart() {
+		clearTimeout(this.retryTimer);
+		this.retryTimer = null;
+		this.state = 'starting';
+		const list = await this.listBrowsers();
+		if (this.disposed || this.paused || this.getConfig()?.enabled === false) return false;
+		const info = pickBrowser(list, this.browserPref());
+		if (info === null) {
+			this.state = 'error';
+			this.lastError = this.browserPref().customPath ? '手动指定的浏览器路径不存在' : '没找到 Edge / Chrome 等 Chromium 系浏览器';
+			return false;
+		}
+		// 换了浏览器：先把旧的关掉（两个浏览器不能共用调试端口）
+		if (this.browser !== null && this.info !== null && this.info.path !== info.path) await this.quitBrowser();
+		if (this.disposed || this.paused) return false;
+		this.info = info;
+		const userDataDir = join(this.profileRoot, info.kind);
+		try {
+			mkdirSync(userDataDir, { recursive: true });
+			if (!this.cacheReady) { setCacheFile(join(fishSoulDir(), 'douyin-im-cache.json')); this.cacheReady = true; }
+			if (this.browser !== null) { try { this.browser.detach(); } catch { /* 已断 */ } this.browser = null; }
+			let b = null;
+			const onDead = code => { if (b !== null) this.onDead(b, code); };
+			b = await this.launch({
+				exe: info.path,
+				userDataDir,
+				port: this.port,
+				log: (msg) => this.log('info', `[fish-soul] 抖音浏览器：${msg}`),
+				reuse: true,
+				preloadScripts: [HOOK_SOURCE, COMMENT_BRIDGE_SOURCE],
+				extraArgs: this.extraArgs(),
+				onDead
+			});
+			// 关闭期间返回的启动结果也归这一轮所有，不能让它复活采集器。
+			if (this.disposed || this.paused || this.getConfig()?.enabled === false) {
+				if (!this.disposed || this.quitOnDispose) await b.quit();
+				// A reload can join the same pending launch. Allow its promise
+				// continuation to claim this connection before detaching it.
+				else setImmediate(() => {
+					if (b.onDead === onDead) {
+						try { b.detach(); } catch { /* 已断 */ }
+					}
+				});
+				return false;
+			}
+			this.browser = b;
+			b.onDead = (code) => this.onDead(b, code);
+			b.onEvent = (msg) => this.onEvent(b, msg);
+			b.windowMode = () => this.effectiveWindowMode(); // douyin-panel 的 ensureWindowVisible 看这个
+			try { await b.send('Target.setDiscoverTargets', { discover: true }); } catch { /* 老版本没有也不要紧 */ }
+			if (this.disposed || this.paused || this.browser !== b) return false;
+			this.targetGoneAt = 0;
+			this.exitZeroAt = 0;
+			this.state = 'running';
+			this.lastError = '';
+			this.notify('douyin.browser', null, { label: '抖音专用浏览器' });
+			this.stopCollector?.();
+			this.stopCollector = startCollector(b);
+			await this.tidyWindow(); // 连上的是早就开着的浏览器 / 命令行位置没生效：现在停出去
+			if (this.disposed || this.paused || this.browser !== b) return false;
+			const href = await b.eval('location.href').catch(() => '');
+			if (this.disposed || this.paused || this.browser !== b) return false;
+			if (!/^https:\/\/[^/]*douyin\.com\//.test(String(href))) {
+				await this.exclusive('打开抖音', () => b.goto(DOUYIN_HOME, { settleMs: 6000 })).catch((error) => {
+					this.log('warn', `[fish-soul] 抖音首页没打开：${errText(error)}`);
+				});
+			}
+			if (this.disposed || this.paused || this.browser !== b) return false;
+			this.log('info', `[fish-soul] 抖音专用浏览器已就绪（${info.name}${info.version ? ` ${info.version}` : ''}）`);
+			return true;
+		} catch (error) {
+			if (this.disposed || this.paused) return false;
+			this.state = 'error';
+			this.lastError = errText(error);
+			this.log('warn', `[fish-soul] 抖音浏览器启动失败：${this.lastError}`);
+			return false;
+		}
+	}
+
+	/** CDP 事件：我们的标签页被关了（用户关窗口 / 关标签页都会先有这个）。 */
+	async onEvent(b, msg) {
+		if (b !== this.browser) return;
+		const p = msg.params ?? {};
+		const gone = (msg.method === 'Target.detachedFromTarget' && (p.sessionId === b.sessionId || p.targetId === b.targetId)) ||
+			(msg.method === 'Target.targetDestroyed' && p.targetId === b.targetId) ||
+			(msg.method === 'Inspector.detached' && msg.sessionId === b.sessionId);
+		if (!gone || this.targetGoneAt > 0) return;
+		this.targetGoneAt = Date.now();
+		// 浏览器还开着（只关了这个标签页）：也算用户自己关的 → 暂停，断开连接但不关浏览器
+		// 整个浏览器在关时，标签页事件比 ws 关闭早一两秒到、进程也还没被回收 —— 只看这些会误报成"关了标签页"。
+		// 用 CDP 端口确认浏览器是否真的还在：还在才算「只关了标签页」，没了就是浏览器关了。
+		if (!await sleepAbortable(1500, this.signal) || b !== this.browser) return;
+		// 端口探测失败也可能是偶发超时，间隔后再确认一次。
+		const probe = async () => {
+			if (typeof b.probePort !== 'function') return true;
+			try { return Boolean(await b.probePort()); } catch { return true; }
+		};
+		let alive = await probe();
+		if (!alive && await sleepAbortable(800, this.signal) && b === this.browser) alive = await probe();
+		if (b !== this.browser || this.disposed) return;
+		if (!alive || (b.ready && b.isAlive())) {
+			this.pauseByUser(alive ? '你把抖音标签页关了' : '你把抖音浏览器关了');
+			try { b.detach(); } catch { /* 已断 */ }
+			this.browser = null;
+		}
+	}
+
+	async onDead(b, code) {
+		if (b !== this.browser || this.disposed || this.state === 'closing') return;
+		if (code === 0) this.exitZeroAt = Date.now();
+		if (this.state !== 'running') return;
+		// 连接断了：等一下看看是不是用户关的（关窗口时先有标签页关闭事件 / 进程正常退出）
+		this.state = 'checking';
+		if (!await sleepAbortable(2000, this.signal)) return;
+		if (b !== this.browser || this.disposed || this.state !== 'checking') return;
+		this.stopCollector?.();
+		this.stopCollector = null;
+		const byUser = (this.targetGoneAt > 0 && Date.now() - this.targetGoneAt < 10_000) || (this.exitZeroAt > 0 && Date.now() - this.exitZeroAt < 10_000);
+		this.browser = null;
+		if (byUser) { this.pauseByUser('你把抖音浏览器关了'); return; }
+		this.onCrash();
+	}
+
+	pauseByUser(why) {
+		this.stopCollector?.();
+		this.stopCollector = null;
+		this.setPaused(true, why);
+		this.state = 'paused';
+		this.lastError = '';
+		this.log('info', `[fish-soul] ${why}：抖音先暂停，去设置页点「启动」恢复`);
+	}
+
+	onCrash() {
+		const now = Date.now();
+		this.crashes = this.crashes.filter((t) => now - t < CRASH_WINDOW_MS);
+		this.crashes.push(now);
+		if (this.crashes.length > CRASH_MAX) {
+			this.state = 'error';
+			this.lastError = `浏览器 10 分钟内断了 ${this.crashes.length} 次，先停下了；去设置页点「启动」重试`;
+			this.log('warn', `[fish-soul] ${this.lastError}`);
+			this.notify('douyin.browser', '抖音专用浏览器连续崩溃，请查看抖音设置页的运行状态。');
+			return;
+		}
+		this.state = 'error';
+		this.lastError = `浏览器断开了，${CRASH_RETRY_MS / 1000} 秒后自动重连（第 ${this.crashes.length} 次）`;
+		this.log('warn', `[fish-soul] ${this.lastError}`);
+		clearTimeout(this.retryTimer);
+		this.retryTimer = setTimeout(() => { void this.start(); }, CRASH_RETRY_MS);
+		this.retryTimer.unref?.();
+	}
+
+	async quitBrowser() {
+		const b = this.browser;
+		this.stopCollector?.();
+		this.stopCollector = null;
+		if (b === null) return;
+		this.state = 'closing';
+		this.browser = null;
+		try { await b.quit(); } catch { /* 已经没了 */ }
+		this.state = 'stopped';
+	}
+
+	/** 设置页「关闭浏览器」：真的关掉，并暂停（不会自己再开）。 */
+	async closeBrowser() {
+		clearTimeout(this.retryTimer);
+		this.retryTimer = null;
+		this.setPaused(true, '你在设置页关掉了抖音浏览器');
+		await Promise.all([this.quitBrowser(), this.starting]);
+		if (this.disposed || !this.paused) return;
+		this.state = 'paused';
+		this.loggedIn = null;
+	}
+
+	/** 热关闭退出浏览器。插件卸载仍只断开连接，供重载后的实例接管。 */
+	dispose({ quit = false } = {}) {
+		this.quitOnDispose = quit;
+		this.lifecycle.abort();
+		this.loggedIn = null;
+		this.state = 'stopped';
+		clearTimeout(this.retryTimer);
+		this.retryTimer = null;
+		clearTimeout(this.busyTimer);
+		if (quit) return Promise.all([this.quitBrowser(), this.starting]);
+		this.stopCollector?.();
+		this.stopCollector = null;
+		if (this.browser !== null) { try { this.browser.detach(); } catch { /* 已断 */ } }
+		this.browser = null;
+	}
+
+	/** 互斥：同一时间只有一件事在动页面。超过 4 分钟没做完的放行（防死锁）。 */
+	exclusive(label, fn, { maxMs = LOCK_MAX_MS } = {}) {
+		const run = async () => {
+			this.signal.throwIfAborted();
+			this.busy = label;
+			try {
+				await this.tidyWindow(); // 动页面之前：被最小化 / 拖回来了就停回屏幕外（后台模式）
+				this.signal.throwIfAborted();
+				return await Promise.race([
+					fn(),
+					new Promise((_, rej) => { this.busyTimer = setTimeout(() => rej(new Error(`${label}超时`)), maxMs); this.busyTimer.unref?.(); })
+				]);
+			} finally {
+				clearTimeout(this.busyTimer);
+				this.busyTimer = null;
+				this.busy = '';
+			}
+		};
+		const p = this.lock.then(run, run);
+		this.lock = p.catch(() => {});
+		return p;
+	}
+
+	/**
+	 * 刷新抖音页面（#72）。
+	 *
+	 * 抖音页面放久了会被浏览器「睡」掉 —— 标签页被丢弃 / 渲染进程被冻结，
+	 * 表现成页面白屏、选择器一个都命中不了（自检必然不过），手动刷新一下就恢复。
+	 * 刷新完把私信面板重新打开：刷新后面板是关着的，
+	 * 而自检的关键项之一 conversationItem 只在面板开着时才有。
+	 *
+	 * ⚠️ 调用方必须已经在 exclusive() 里 —— 这里不再抢锁（自己抢自己的锁会死锁）。
+	 * @returns {Promise<boolean>} 刷新 + 面板开回来了没有
+	 */
+	async refresh() {
+		if (!this.running) return false;
+		const b = this.browser;
+		try {
+			const href = String(await b.eval('location.href').catch(() => '') || '');
+			if (/^https?:\/\/[^/]*douyin\.com(\/|$)/.test(href)) {
+				if (typeof b.reload === 'function') await b.reload({ settleMs: 6000 });
+				else await b.goto(href, { settleMs: 6000 });
+			} else {
+				// 已经跑到 about:blank / 别的站上去了：刷新没意义，直接回抖音
+				await b.goto(DOUYIN_HOME, { settleMs: 8000 });
+			}
+		} catch (error) {
+			this.log('warn', `[fish-soul] 刷新抖音页面失败：${errText(error)}`);
+			return false;
+		}
+		// 面板另算：刷新后私信面板是关着的，自检的关键项 conversationItem 只在面板开着时才有。
+		// 面板开不成不算刷新失败（自检重跑会自己判），只记一笔。
+		try { await this.openPanel(b); } catch (error) {
+			this.log('warn', `[fish-soul] 刷新后私信面板没打开：${errText(error)}`);
+		}
+		this.log('info', '[fish-soul] 抖音页面已刷新');
+		return true;
+	}
+
+	async checkLogin() {
+		if (!this.running) return null;
+		try {
+			const r = await checkLogin(this.browser);
+			this.loggedIn = r.loggedIn === true;
+		} catch { /* 这次看不了 */ }
+		return this.loggedIn;
+	}
+
+	/** 登录用的截图（jpeg，小一点）。 */
+	async screenshot() {
+		if (!this.running) return null;
+		const b = this.browser;
+		const r = await b.send('Page.captureScreenshot', { format: 'jpeg', quality: 60 }, b.sessionId);
+		const m = await b.send('Page.getLayoutMetrics', {}, b.sessionId).catch(() => null);
+		const vp = m?.cssVisualViewport ?? m?.cssLayoutViewport ?? {};
+		return { jpeg: Buffer.from(r.data, 'base64'), width: Math.round(vp.clientWidth ?? 0), height: Math.round(vp.clientHeight ?? 0) };
+	}
+
+	/** 设置页里点截图 → 转成页面上的一次点击（xr / yr 是 0–1 的相对坐标）。 */
+	async click(xr, yr) {
+		if (!this.running) return false;
+		const b = this.browser;
+		const m = await b.send('Page.getLayoutMetrics', {}, b.sessionId);
+		const vp = m?.cssVisualViewport ?? m?.cssLayoutViewport ?? {};
+		const x = Math.round(Math.min(1, Math.max(0, Number(xr))) * (vp.clientWidth ?? 0));
+		const y = Math.round(Math.min(1, Math.max(0, Number(yr))) * (vp.clientHeight ?? 0));
+		for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+			await b.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: type === 'mouseMoved' ? 0 : 1 }, b.sessionId);
+		}
+		return true;
+	}
+
+	status() {
+		const pref = this.browserPref();
+		return {
+			state: this.paused && this.state !== 'running' ? 'paused' : this.state,
+			paused: this.paused,
+			pausedWhy: this.paused ? String(getKv(this.db, 'douyin.browser.pausedWhy', '') ?? '') : '',
+			lastError: this.lastError,
+			busy: this.busy,
+			loggedIn: this.loggedIn,
+			browser: this.info === null ? null : { kind: this.info.kind, name: this.info.name, version: this.info.version, path: this.info.path },
+			pref,
+			browsers: (this.browsers ?? []).map((b) => ({ kind: b.kind, name: b.name, version: b.version, path: b.path })),
+			kinds: Object.keys(BROWSER_KINDS),
+			port: this.port,
+			window: this.windowMode(),
+			windowShown: this.windowShown
+		};
+	}
+}
+
+/** 真正的页面驱动（测试里换成假的）。 */
+function pageDriver(host) {
+	const b = () => {
+		if (!host.running) throw new Error('抖音浏览器没在运行');
+		return host.browser;
+	};
+	return {
+		checkLogin: async () => (await checkLogin(b())).loggedIn === true,
+		list: () => dmList({ browser: b(), limit: 30 }),
+		read: (name) => readDM({ browser: b(), uname: name, limit: READ_LIMIT }),
+		// expectConvId：发送前用它校验「当前打开的会话确实是目标会话」。
+		// 昵称只能用来找会话，不能用来确认身份。
+		sendText: (name, text, expectConvId) => sendDM({ browser: b(), text, uname: name, expectConvId }),
+		sendImage: (name, file, expectConvId) => sendImage({ browser: b(), file, uname: name, expectConvId }),
+		sendEmoji: (name, emoji, expectConvId) => sendEmoji({ browser: b(), name: emoji, uname: name, expectConvId }),
+		// 已知的表情名（给提示词用）。被动攒的：只有读完私信发现有不认识的表情才会去抓面板，
+		// 所以刚起来时可能是空的 —— 调用方按空处理
+		emojiNames: (limit) => knownEmojiNames(limit),
+		canary: () => canary(b())
+	};
+}
+
+/**
+ * 私信轮询渠道。onMessage(m) 收到的是归一化后的入站消息，回不回由网关决定。
+ */
+export class DouyinChannel {
+	/**
+	 * @param {object} deps
+	 * @param {DouyinHost} deps.host
+	 * @param {ReturnType<typeof pageDriver>} [deps.driver]
+	 * @param {(key: string, text: string|null) => void} [deps.notify]
+	 * @param {[number, number]} [deps.pollRangeMs]
+	 * @param {[number, number]} [deps.typingMs] 打字延迟（基础下限 / 上限）
+	 */
+	constructor({ host, db, getConfig, log, onMessage, notify, driver, pollRangeMs = [30_000, 60_000], typingMs = [1500, 3000], firstPollMs = 5000 }) {
+		this.host = host;
+		this.db = db;
+		this.getConfig = getConfig;
+		this.log = log ?? (() => {});
+		this.onMessage = onMessage;
+		this.inbox = new DouyinInbox(db);
+		this.drainingInbox = false;
+		this.notify = notify ?? (() => {});
+		this.driver = driver ?? pageDriver(host);
+		this.pollRangeMs = pollRangeMs;
+		this.typingMs = typingMs;
+		this.firstPollMs = firstPollMs;
+		this.timer = null;
+		this.running = false;
+		this.gen = 0;
+		this.polling = false;
+		this.lastPollAt = 0;
+		this.lastError = '';
+		this.failures = 0;
+		this.lastCanaryAt = 0;
+		this.canaryReport = null;
+		/** #72：上一次「刷新页面自救」的时间（冷却用） */
+		this.lastRefreshAt = 0;
+		/** 抖音改版认不出页面：自动回复先停（只记不回） */
+		this.replyPaused = false;
+		this.sendChain = Promise.resolve();
+	}
+
+	cfg() {
+		const d = this.getConfig() ?? {};
+		return { enabled: d.enabled === true, autoReply: d.autoReply === true };
+	}
+
+	get connected() {
+		return this.running && this.host.running && this.host.loggedIn === true;
+	}
+
+	status() {
+		return {
+			running: this.running,
+			lastPollAt: this.lastPollAt,
+			lastError: this.lastError,
+			replyPaused: this.replyPaused,
+			canary: this.canaryReport,
+			bootstrapped: getKv(this.db, 'douyin.bootstrapped', false) === true,
+			inbox: this.inbox.status(),
+			// 身份是否仍然被阻断。现在**按证据判断**，不是常量：
+			//   有会话 ID 才算知道「这是谁的会话」，而会话 ID 要能推出对端，
+			//   就得先知道自己是谁（`douyin.selfUid`）。两者缺一，继续按未验证处理。
+			// 硬开关 DOUYIN_IDENTITY_BLOCKED 仍然优先 —— 它是一键回退用的保险丝。
+			identityBlocked: DOUYIN_IDENTITY_BLOCKED || !this.identityReady(),
+			// 给设置页显示「还差什么」，别让用户猜。
+			identityState: {
+				disabledByFlag: DOUYIN_IDENTITY_BLOCKED,
+				knowsSelfUid: this.selfUids().length > 0,
+				conversationIdSupported: true
+			}
+		};
+	}
+
+	/**
+	 * 已知的抖音表情名（给提示词用：她知道名字就能写 `[比心]` 发出去）。
+	 * 空数组是正常情况——这个表要读完私信发现有不认识的表情才会去抓面板。
+	 */
+	emojiNames(limit = 40) {
+		try { return this.driver.emojiNames?.(limit) ?? []; } catch { return []; }
+	}
+
+	start() {
+		if (this.running || this.host.disposed) return;
+		this.running = true;
+		const gen = ++this.gen;
+		void this.host.start();
+		const loop = async () => {
+			if (!this.running || gen !== this.gen) return;
+			await this.pollOnce().catch(() => {});
+			if (!this.running || gen !== this.gen) return;
+			const [lo, hi] = this.pollRangeMs;
+			this.timer = setTimeout(loop, lo + Math.floor(Math.random() * Math.max(0, hi - lo)));
+			this.timer.unref?.();
+		};
+		this.timer = setTimeout(loop, this.firstPollMs);
+		this.timer.unref?.();
+	}
+
+	stop() {
+		this.running = false;
+		this.gen++;
+		if (this.timer !== null) clearTimeout(this.timer);
+		this.timer = null;
+	}
+
+	restart() {
+		this.stop();
+		if (this.cfg().enabled) this.start();
+	}
+
+	/** 轮询一次（整轮最多 3 分钟）。 */
+	async pollOnce() {
+		if (this.host.disposed || this.polling || !this.cfg().enabled) return;
+		if (!this.host.running) {
+			// 浏览器没在跑：不是用户暂停的就试着拉起来（崩溃重连由 host 自己管）
+			if (!this.host.paused && this.host.state === 'stopped') await this.host.start();
+			if (!this.host.running) return;
+		}
+		this.polling = true;
+		try {
+			await this.host.exclusive('读私信', () => this.pollInner(), { maxMs: POLL_TIMEOUT_MS });
+			this.lastPollAt = Date.now();
+			this.lastError = '';
+			this.failures = 0;
+		} catch (error) {
+			this.lastError = errText(error);
+			this.failures++;
+			this.log('warn', `[fish-soul] 抖音私信轮询失败：${this.lastError}`);
+			if (this.failures >= 3 && this.host.running && this.host.loggedIn === true) {
+				this.failures = 0;
+				// 自检没过会先刷新页面自救（#72），刷新 + 开面板要时间，超时给宽一点
+				await this.host.exclusive('自检', () => this.runCanary(), { maxMs: 90_000 }).catch(() => {});
+			}
+		} finally {
+			this.polling = false;
+		}
+	}
+
+	async pollInner() {
+		const loggedIn = await this.driver.checkLogin();
+		if (this.host.disposed) return;
+		this.host.loggedIn = loggedIn;
+		if (!loggedIn) {
+			this.notify('douyin.login', '抖音小号掉登录了（或者还没登录），去设置页「抖音」里扫码登录一下');
+			return;
+		}
+		this.notify('douyin.login', null, { label: '抖音登录' });
+		await this.drainInbox();
+		if (this.host.disposed) return;
+		const list = await this.driver.list();
+		if (this.host.disposed) return;
+		if (!list?.ok) throw new Error(list?.error || '读不到会话列表');
+		if (this.lastCanaryAt === 0 || Date.now() - this.lastCanaryAt > CANARY_EVERY_MS) await this.runCanary();
+		if (this.host.disposed) return;
+		const convs = (list.conversations ?? []).filter((c) => c && String(c.name ?? '').trim() !== '');
+		const bootstrapped = getKv(this.db, 'douyin.bootstrapped', false) === true;
+		const now = Date.now();
+		const todo = [];
+		for (const c of convs) {
+			const name = String(c.name).trim();
+			const key = `douyin.conv.${sha1(name).slice(0, 16)}`;
+			const st = getKv(this.db, key, null);
+			const sig = `${c.time ?? ''}|${String(c.preview ?? '').slice(0, 60)}`;
+			if (!bootstrapped) { setKv(this.db, key, { name, sig, window: st?.window ?? [] }); continue; }
+			const unread = Number(c.unread) > 0 || c.unread === true;
+			const t = convTimeMs(c.time);
+			const changed = st === null || st.sig !== sig;
+			const recent = t === 0 ? changed : now - t < RECENT_MS;
+			if (unread || (changed && recent)) todo.push({ c, name, key, st, sig, unread });
+		}
+		if (!bootstrapped) {
+			setKv(this.db, 'douyin.bootstrapped', true);
+			this.log('info', `[fish-soul] 抖音私信基线已记下（${convs.length} 个会话），之后的新消息才处理`);
+			return;
+		}
+		todo.sort((a, b) => Number(b.unread) - Number(a.unread));
+		for (const item of todo.slice(0, MAX_READS_PER_POLL)) await this.readConversation(item);
+	}
+
+	/** 设置页「抖音群聊」：认不出来的群可以手动填会话名。 */
+	groupNames() {
+		const g = this.getConfig?.()?.groups;
+		return Array.isArray(g) ? g.map((x) => String(x).trim()).filter(Boolean) : [];
+	}
+
+	/**
+	 * 我自己的抖音 uid 候选（用来从会话 ID 里挑出「对方是哪一侧」）。
+	 *
+	 * 来源：本地学到的数字 uid（见 `learnSelfUid`）+ 页面上能读到的 sec_uid。
+	 * 数字 uid 是首选 —— 会话 ID 里存的就是数字 uid，sec_uid 只作补充。
+	 * 拿不到任何候选时返回空数组，上层据此拒绝处理（不猜）。
+	 */
+	selfUids() {
+		const out = [];
+		const learned = String(getKv(this.db, 'douyin.selfUid', '') ?? '').trim();
+		if (learned !== '') out.push(learned);
+		const sec = String(this.selfSecUid ?? '').trim();
+		if (sec !== '') out.push(sec);
+		return out;
+	}
+
+	/**
+	 * 身份是否已经可用（能可靠回答「这条消息是谁发的、这条回复发给谁」）。
+	 *
+	 * 判据只有一条：知道自己是谁。因为会话 ID 自带双方 uid，知道了自己就能
+	 * 推出对端 —— 这是整个方案的基础，不是「大概能猜」。
+	 * 不知道自己的 uid 时一切照旧按未验证处理（读到的消息不入库、不发送）。
+	 */
+	identityReady() {
+		return this.selfUids().length > 0;
+	}
+
+	/**
+	 * 从这一批消息里学「我自己的数字 uid」。
+	 *
+	 * 怎么学：单聊会话 ID 是 `0:1:A:B`，而每条消息带 `senderId`。
+	 * 只要有一批消息里既有「我发的」又有「对方发的」，并且两个 senderId
+	 * 正好等于会话 ID 的两侧，那「我发的那些」的 senderId 就是我的数字 uid。
+	 *
+	 * 学到一次就存进 kv，之后不用再猜。学不到不报错 —— 只是这一轮处理不了。
+	 */
+	learnSelfUid(convId, msgs) {
+		const pair = parseSingleConversation(convId);
+		if (pair === null) return;
+		const known = String(getKv(this.db, 'douyin.selfUid', '') ?? '').trim();
+		if (known !== '') return;
+
+		// ① 最稳的一条：对方发的消息里，senderId 明确是会话两侧之一 → 另一侧就是我。
+		//    这条不需要「我发过消息」，冷启动也能立刻学到。
+		const theirs = new Set();
+		for (const m of msgs) {
+			const sid = String(m?.senderId ?? '').trim();
+			if (sid === '' || m?.fromMe !== false) continue;
+			if (sid === pair.a || sid === pair.b) theirs.add(sid);
+		}
+		if (theirs.size === 1) {
+			const peer = [...theirs][0];
+			setKv(this.db, 'douyin.selfUid', peer === pair.a ? pair.b : pair.a);
+			this.log('info', '[fish-soul] 从会话 ID 学到自己的抖音 uid（之后靠会话 ID 认人，不靠昵称）');
+			return;
+		}
+
+		// ② 退一步：用「我发的消息」反推（对方从没说过话时只能这样）
+		const mine = new Set();
+		for (const m of msgs) {
+			const sid = String(m?.senderId ?? '').trim();
+			if (sid === '' || m?.fromMe !== true) continue;
+			if (sid === pair.a || sid === pair.b) mine.add(sid);
+		}
+		if (mine.size !== 1) return; // 没有 / 有歧义都不学
+		const uid = [...mine][0];
+		setKv(this.db, 'douyin.selfUid', uid);
+		this.log('info', `[fish-soul] 学到自己的抖音 uid（之后靠会话 ID 认人，不靠昵称）`);
+	}
+
+	async readConversation({ c, name, key, st, sig, unread }) {
+		if (this.host.disposed) return;
+		this.inbox.beginRead(key, `${st?.group === true ? 'douyin-group' : 'douyin'}:${name}`);
+		let res;
+		try { res = await this.driver.read(name); }
+		catch (error) { if (!this.host.disposed) this.inbox.failRead(key); throw error; }
+		if (this.host.disposed) return; // 下次启动由 recoverReads 记录缺口
+		if (!res?.ok) {
+			this.inbox.failRead(key);
+			this.log('warn', `[fish-soul] 读「${name}」的私信失败：${res?.error ?? '未知'}`);
+			return;
+		}
+		/**
+		 * 🔴 身份关：拿到会话 ID 才继续。
+		 *
+		 * 昵称不是身份（同名可冒充、改名就断），所以「读到了消息」不等于「知道这是谁的会话」。
+		 * 拿不到 convId 就当成读失败：保留读取意图 → 生成缺口提示 → 消息不入库。
+		 * 这比「先按昵称信着、以后再修」安全，也是 docs/douyin-identity-validation.md 里
+		 * 「缺少验证证据时停止处理」那条的直接实现。
+		 */
+		const convId = String(res.convId ?? '').trim();
+		if (!isSingleConversation(convId)) {
+			this.inbox.failRead(key);
+			this.log('warn', `[fish-soul] 读「${name}」拿不到单聊会话 ID（${convId || '空'}），身份无法确认，跳过`);
+			return;
+		}
+		const msgs = (Array.isArray(res.messages) ? res.messages : []).filter((m) => senderBelongsToConversation(m, this.selfUids()));
+		const prints = msgs.map(messageFingerprint);
+		let fresh = [];
+		let freshIndexes = [];
+		let truncated = false;
+		if (st !== null && Array.isArray(st.window) && st.window.length > 0) {
+			const from = newFrom(st.window, prints);
+			freshIndexes = msgs.map((_, i) => i).slice(from);
+			fresh = freshIndexes.map(i => msgs[i]);
+			// 一条都没对上（窗口滚走了 / 两次读法不一样）：最多补最后 3 条，宁少勿重
+			if (from === 0 && msgs.length > 0) { truncated = freshIndexes.length > INJECT_ON_FIRST_READ; freshIndexes = freshIndexes.slice(-INJECT_ON_FIRST_READ); fresh = freshIndexes.map(i => msgs[i]); }
+		} else if (unread) {
+			// 第一次读这个会话、而且有未读：补最后几条对方的消息（自己最后一次说话之后的）
+			let lastMine = -1;
+			for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].fromMe) { lastMine = i; break; }
+			const want = typeof c.unread === 'number' && c.unread > 0 ? Math.min(INJECT_ON_FIRST_READ, c.unread) : INJECT_ON_FIRST_READ;
+			const eligible = msgs.map((_, i) => i).slice(lastMine + 1).filter(i => !msgs[i].fromMe && !msgs[i].system && !msgs[i].unsupported);
+			truncated = eligible.length > want || (typeof c.unread === 'number' && (c.unread > want || c.unread > eligible.length));
+			freshIndexes = eligible.slice(-want);
+			fresh = freshIndexes.map(i => msgs[i]);
+		}
+		// 群聊：认出来一次就记住（之后读到的消息里没带会话类型也按群处理）；顺便记下"发送者 ID → 昵称"
+		const groups = this.groupNames();
+		const group = st?.group === true || isGroupConversation(msgs, { name, groups });
+		const members = { ...(st?.members ?? {}) };
+		if (group) {
+			for (const m of msgs) {
+				const id = String(m?.senderId || m?.secUid || '');
+				const n = String(m?.senderName ?? '').trim();
+				if (id !== '' && n !== '' && !m.fromMe) members[id] = n;
+			}
+			const ids = Object.keys(members);
+			for (const id of ids.slice(0, Math.max(0, ids.length - 200))) delete members[id];
+			if (st?.group !== true) this.log('info', `[fish-soul] 抖音会话「${name}」是群聊，之后按发言的人分开认`);
+		}
+		// 从这批消息里学「我自己的数字 uid」，然后算出这个会话的稳定身份。
+		this.learnSelfUid(convId, msgs);
+		const identity = conversationIdentity(convId, this.selfUids());
+		if (identity === '') {
+			// 有会话 ID 但推不出对端（不知道自己是谁）：这一轮不处理，也不推进游标。
+			this.inbox.failRead(key);
+			this.log('warn', `[fish-soul] 会话 ${convId} 推不出对方身份（还不知道自己的 uid），跳过这一轮`);
+			return;
+		}
+		// 记下「这个身份对应哪个会话 ID」：转达 / 主动私信要靠它找到目标会话，
+		// 不能按昵称猜（昵称会变、会重名）。同名身份只留第一次，避免被后来者覆盖。
+		try {
+			const k = `douyin.convId.${identity}`;
+			if (String(getKv(this.db, k, '') ?? '') === '') setKv(this.db, k, convId);
+		} catch { /* 记不下来不影响这一轮 */ }
+		const hasWindowGap = st !== null && Array.isArray(st.window) && st.window.length > 0 && prints.length > 0 && !prints.some(p => st.window.includes(p));
+		// 游标带上会话身份：以后哪怕昵称变了，也知道这仍是同一个会话。
+		const cursor = { name, sig, convId, identity, window: prints.slice(-WINDOW_KEEP), readAt: Date.now(), ...(group ? { group: true, members } : {}) };
+		const normalized = [];
+		const fallbackTime = convTimeMs(c.time) || Date.now();
+		// 同一指纹在这次读到的列表里是第几次出现：对方连发同一句话时，没 seq 的 ID 也不会撞
+		const occ = occurrenceIndexes(prints);
+		for (const [i, m] of fresh.entries()) {
+			const timeMs = Number(m.time) > 1e12 ? Number(m.time) : Number(m.time) > 1e9 ? Number(m.time) * 1000 : fallbackTime;
+			const messageId = m.seq ? `s${m.seq}` : `${prints[freshIndexes[i]]}-${timeMs}-${occ[freshIndexes[i]]}`;
+			const norm = normalizeDouyinMessage(m, { name, timeMs, messageId, group, members, identity, convId });
+			if (norm !== null) { norm.idConfidence = m.seq ? 'platform' : 'heuristic'; normalized.push(norm); }
+		}
+		// 消息与游标一起落盘：任何一项失败都不能前移游标。
+		this.inbox.record(key, cursor, normalized, (hasWindowGap || truncated) ? { channelId: `${group ? 'douyin-group' : 'douyin'}:${name}`, reason: '消息窗口无法完整对齐或超过补收条数，可能有遗漏，请手动检查' } : null);
+		await this.drainInbox();
+	}
+
+	async drainInbox() {
+		if (this.drainingInbox) return;
+		this.drainingInbox = true;
+		try {
+			while (!this.host.disposed) {
+				const row = this.inbox.next();
+				if (!row || !this.inbox.start(row.id)) break;
+				try {
+					const m = JSON.parse(row.payload); m.inboxId = row.id;
+					const result = await this.onMessage(m);
+					if (result?.queued === true) continue; // 完成与发送结果由网关回写
+					if (result?.done === true) this.inbox.settle([row.id], true);
+					else this.inbox.settle([row.id], false, result?.review || '未取得处理确认，请核实');
+				} catch (error) {
+					this.inbox.settle([row.id], false, errText(error));
+					this.log('error', `[fish-soul] 抖音私信处理结果待核实：${errText(error)}`);
+				}
+			}
+		} finally { this.drainingInbox = false; }
+	}
+
+	/** 跑一次页面自检（不含自救）。 */
+	async canaryOnce() {
+		try { return await this.driver.canary(); } catch (error) { return { ok: false, broken: ['canary'], error: errText(error) }; }
+	}
+
+	/**
+	 * #72：自检没过 ≠ 改版 —— 抖音页面放久了会被浏览器睡掉（白屏），
+	 * 刷新一下就认得回来了。所以先刷新自救一次，再决定要不要报「改版」。
+	 * 冷却 10 分钟：页面真的改版时不会一直刷。
+	 * @returns {Promise<{refreshed:boolean, skipped?:string, at:number}>} 刷了没有
+	 */
+	async recoverByRefresh() {
+		const now = Date.now();
+		if (typeof this.host?.refresh !== 'function') return { refreshed: false, skipped: 'no-refresh', at: now };
+		if (now - this.lastRefreshAt < REFRESH_COOLDOWN_MS) return { refreshed: false, skipped: 'cooldown', at: now };
+		this.lastRefreshAt = now;
+		this.log('info', '[fish-soul] 抖音页面自检没过，刷新一次试试能不能救回来');
+		let refreshed = false;
+		try { refreshed = await this.host.refresh(); } catch (error) {
+			this.log('warn', `[fish-soul] 刷新抖音页面失败：${errText(error)}`);
+		}
+		return { refreshed, at: now };
+	}
+
+	async runCanary() {
+		this.lastCanaryAt = Date.now();
+		this.host.signal?.throwIfAborted();
+		let r = await this.canaryOnce();
+		this.host.signal?.throwIfAborted();
+		let recovered = null;
+		if (!r?.ok) {
+			// 白屏 / 睡死 → 刷新一次再来；刷新完认回来了就当没发生过
+			const rec = await this.recoverByRefresh();
+			if (rec.refreshed) {
+				const again = await this.canaryOnce();
+				recovered = { ...rec, ok: again?.ok === true };
+				r = again;
+			} else {
+				recovered = { ...rec, ok: false };
+			}
+		}
+		this.host.signal?.throwIfAborted();
+		this.canaryReport = { ...r, at: Date.now(), recovered };
+		if (r?.ok) {
+			if (this.replyPaused) this.log('info', '[fish-soul] 抖音页面自检恢复正常，自动回复继续');
+			this.replyPaused = false;
+			this.notify('douyin.page', null, { label: '抖音私信页面识别' });
+		} else {
+			this.replyPaused = true;
+			this.log('warn', `[fish-soul] 抖音页面自检没过（${(r?.broken ?? []).join('、') || r?.error || '?'}），自动回复先停`);
+			this.notify('douyin.page', '无法识别抖音私信页面，已暂停自动回复。请在抖音设置页查看自检报告。');
+		}
+		return this.canaryReport;
+	}
+
+	/** 设置页手动自检（会打开私信面板）。 */
+	async selfCheck() {
+		if (!this.host.running) return { ok: false, error: '抖音浏览器没在运行' };
+		return await this.host.exclusive('自检', async () => {
+			const loggedIn = await this.driver.checkLogin();
+			this.host.signal?.throwIfAborted();
+			const list = loggedIn ? await this.driver.list().catch((e) => ({ ok: false, error: errText(e) })) : { ok: false, error: '没登录' };
+			const report = await this.runCanary();
+			return { ok: report.ok === true && list.ok === true, loggedIn, list: { ok: list.ok, count: list.conversations?.length ?? 0, error: list.error ?? '' }, canary: report };
+		}, { maxMs: 90_000 });
+	}
+
+	/** 模拟打字的停顿：1.5–3 秒 + 每字 80 毫秒，最多 8 秒。 */
+	typingDelay(text) {
+		const [lo, hi] = this.typingMs;
+		if (hi <= 0) return 0;
+		return Math.min(8000, lo + Math.floor(Math.random() * Math.max(0, hi - lo)) + 80 * String(text ?? '').length);
+	}
+
+	/**
+	 * 发一组内容（串行、每段之间模拟打字）。
+	 * parts: [{type:'text', text} | {type:'image', path} | {type:'emoji', name}]
+	 *
+	 * @returns {Promise<{ok: boolean, delivered: boolean, parts: Array<object>}>}
+	 *   `ok`        —— 每段的发送动作都执行完、driver 没报错
+	 *   `delivered` —— 至少有一段落到了「回读能看见」的证据
+	 *
+	 * 🔴 为什么要把这两个分开：
+	 *   抖音风控会**静默吞消息** —— Enter 按了、UI 没报错，但消息根本没进会话。
+	 *   以前 send() 只返回一个 allOk，被吞的时候照样 true，上层以为发出去了。
+	 *   现在 driver 的回读结果（sendDM 的 `verified` / sendImage 的 `verified`）
+	 *   一路带上来，上层才能说清「动作做了」和「对方真能看见」是两回事。
+	 */
+	send(name, parts, convId = '', signal, canSend) {
+		if (this.host.signal) signal = signal ? AbortSignal.any([signal, this.host.signal]) : this.host.signal;
+		const current = () => !signal?.aborted && (!canSend || canSend());
+		const run = async () => {
+			if (!current()) return { ok: false, delivered: false, parts: [] };
+			if (!this.host.running) throw new Error('抖音浏览器没在运行');
+			/**
+			 * 🔴 没有会话 ID 就不发。
+			 *
+			 * 昵称只能用来「找到会话」，不能证明「打开的就是这个人」。以前只靠名字
+			 * 做包含比对，同名或名字互相包含时会把消息发给错的人（而且是静默的）。
+			 * 拿不到 convId 说明这条会话的身份没确认过，宁可失败也不猜。
+			 */
+			if (!isSingleConversation(convId)) {
+				throw new Error('这个抖音会话没有确认过身份（缺少会话 ID），不发，以免发错人');
+			}
+			let allOk = true;
+			let delivered = false;
+			const details = [];
+			for (const part of parts) {
+				if (!current() || !await sleepAbortable(this.typingDelay(part.type === 'text' ? part.text : ''), signal) || !current()) {
+					return { ok: false, delivered, parts: details };
+				}
+				const r = await this.host.exclusive('发私信', async () => {
+					if (!current()) return;
+					if (part.type === 'image') return await this.driver.sendImage(name, part.path, convId);
+					if (part.type === 'emoji') {
+						const e = await this.driver.sendEmoji(name, part.name, convId);
+						// 表情面板里没有这个名字：当文字发
+						return e?.ok || !current() ? e : await this.driver.sendText(name, `[${part.name}]`, convId);
+					}
+					return await this.driver.sendText(name, part.text, convId);
+				}, { maxMs: 90_000 }).catch((error) => ({ ok: false, error: errText(error) }));
+				// A revocation can stop the next action, but cannot undo a
+				// confirmed platform receipt for the action already submitted.
+				if (!r && !current()) return { ok: false, delivered, parts: details };
+				// 回读确认：文字（sendDM）/ 图片（sendImage）/ 表情（sendEmoji）三条都会
+				// 在发完之后数一遍气泡，真的多出来才回 verified。所以这里统一认 verified。
+				// ⚠️ 表情走文字兜底（面板里没这个名字）时就没有 verified 了 ——
+				//    那条是当普通消息发的，`type` 仍是 emoji，只能按「没回读」算。
+				const seen = r?.ok === true && r.verified === true;
+				if (seen) delivered = true;
+				if (!r?.ok) {
+					allOk = false;
+					this.log('error', `[fish-soul] 发抖音私信给「${name}」失败：${r?.error ?? '未知'}`);
+				} else if (part.type !== 'emoji' && r.verified !== true) {
+					// 动作做了但回读没看见 —— 大概率被风控吞了，这条要留下来
+					this.log('warn', `[fish-soul] 发给「${name}」的${part.type === 'image' ? '图片' : '消息'}没在列表里回读到，可能被风控吞了`);
+				}
+				details.push({ type: part.type, ok: r?.ok === true, delivered: seen, error: r?.error ?? '' });
+			}
+			// 自己发出去的消息进窗口，下一轮不当成新消息（下一轮读的时候它们是"我"发的，本来也不会回）
+			return { ok: allOk, delivered, parts: details };
+		};
+		const p = this.sendChain.then(run, run);
+		this.sendChain = p.catch(() => {});
+		return p;
+	}
+}

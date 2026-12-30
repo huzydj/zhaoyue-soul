@@ -1,0 +1,14 @@
+{
+  "name": "@zhaoyue-soul/addon-machine-senses",
+  "version": "1.0.0",
+  "description": "Optional read-only Linux host hardware telemetry (CPU/GPU/NVMe temp, fan RPM, load, memory) addon for zhaoyue-soul",
+  "type": "module",
+  "main": "./index.js",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js"
+  },
+  "dependencies": {
+    "@zhaoyue-soul/shared": "1.0.0-alpha.2"
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "name": "@zhaoyue-soul/core",
+  "version": "1.0.0-alpha.2",
+  "private": true,
+  "description": "Core single-brain multi-device AI companion engine for zhaoyue-soul (built on DeepSeek Harness and evolved from dsh-fish-soul).",
+  "type": "module",
+  "main": "./lib/index.js",
+  "files": [
+    "lib",
+    "vendor/siwc",
+    "cordis.patch.yml"
+  ],
+  "license": "MIT",
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "deepseek-harness",
+    "zhaoyue-soul",
+    "fish-soul",
+    "companion",
+    "memory",
+    "persona"
+  ],
+  "dependencies": {
+    "@js-temporal/polyfill": "0.5.1",
+    "@zhaoyue-soul/shared": "1.0.0-alpha.2"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "*",
+    "@deepseek-ai/schemastery": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./sdk": "./lib/sdk.js",
+    "./package.json": "./package.json",
+    "./voice": "./lib/voice.js",
+    "./compaction": "./lib/compaction.js",
+    "./conversation": "./lib/conversation-settings.js",
+    "./gateway": "./lib/gateway.js",
+    "./cli": "./lib/cli/index.js",
+    "./cli/doctor": "./lib/cli/doctor.js",
+    "./cli/snapshot": "./lib/cli/snapshot.js",
+    "./observer": "./lib/observer.js",
+    "./channel-kit": "./lib/channel-kit.js",
+    "./siwc-provider": "./lib/siwc-provider.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "slots"
+      ],
+      "external": [
+        "react",
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ]
+    }
+  }
+}

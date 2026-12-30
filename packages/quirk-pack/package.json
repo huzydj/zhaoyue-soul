@@ -1,0 +1,12 @@
+{
+  "name": "@zhaoyue-soul/quirk-pack",
+  "version": "1.0.0-alpha.2",
+  "private": true,
+  "type": "module",
+  "main": "./index.mjs",
+  "license": "MIT",
+  "description": "Zero-restart hot-reload meme, homophone, taboo, and verbal tic pack plugin for zhaoyue-soul.",
+  "dependencies": {
+    "@zhaoyue-soul/shared": "1.0.0-alpha.2"
+  }
+}

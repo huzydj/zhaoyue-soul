@@ -1,0 +1,18 @@
+{
+  "name": "@zhaoyue-soul/desktop-companion",
+  "version": "1.0.0-alpha.2",
+  "private": true,
+  "type": "module",
+  "main": "./index.mjs",
+  "license": "MIT",
+  "description": "Generic local HTTP/SSE bridge for desktop pet clients, screen companion, streaming TTS/STT, and room voice RPC.",
+  "exports": {
+    ".": "./index.mjs",
+    "./credentials": "./credentials.mjs",
+    "./room-stt": "./room-stt.mjs"
+  },
+  "dependencies": {
+    "@zhaoyue-soul/core": "1.0.0-alpha.2",
+    "@zhaoyue-soul/shared": "1.0.0-alpha.2"
+  }
+}

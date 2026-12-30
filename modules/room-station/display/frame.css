@@ -1,0 +1,45 @@
+/* Keep the normal frame clear of the central portrait, subtitles and dashboard. */
+#album-frame {
+  position: absolute;
+  top: 10%;
+  left: 2.6%;
+  width: auto;
+  height: auto;
+  max-width: 16%;
+  max-height: 45%;
+  object-fit: contain;
+  padding: .38cqw;
+  border: .33cqw ridge #835b43;
+  border-radius: .26cqw;
+  background: #f5e3cd;
+  box-shadow: -.3cqw .5cqw 1.1cqw #140c1870;
+  pointer-events: none;
+}
+#album-frame[hidden],
+.room:not([data-frame-only="true"]):not([data-phase="idle"]) #album-frame,
+.room[data-frame-only="true"] > :is(canvas, .panel, .room-controls) { display: none; }
+.room[data-frame-only="true"] {
+  background: radial-gradient(ellipse, #342e41, #100f16 88%);
+}
+.room[data-frame-only="true"] #album-frame {
+  inset: 0;
+  margin: auto;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: none;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+.room[data-frame-only="true"]:has(#album-frame[data-empty])::before {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  content: "在私人相册收藏照片并开启轮播，即可在这里查看";
+  font-size: 1.45cqw;
+  letter-spacing: .06em;
+  color: #e5d3bf;
+}

@@ -1,0 +1,24 @@
+{
+  "characterName": "小汐",
+  "enginePolicy": "panel",
+  "promptMode": "concise",
+  "creativeGuide": { "aesthetic": "", "outfit": "", "composition": "", "avoid": "" },
+  "refImage": "",
+  "fallbackRefImage": "",
+  "requireRefImage": false,
+  "identityPrompt": "保持参考图中角色的身份特征与身形比例，忽略参考图的纯色背景与原始构图，完全按下面描述的场景重绘服装、动作、构图与光影。画面为高水准插画，无文字与水印。\n\n本次画面：",
+  "multiRefIdentityPrompt": "参考图 1 用来锁定角色身份与身形比例，忽略参考图 1 的背景与原始服装；其余参考图提供指定的服装、配饰、动作或场景参考，请自然融合并按下面描述完成画面。无文字与水印。\n\n本次画面：",
+  "textOnlyPrompt": "高水准插画，无文字与水印。\n\n本次画面：",
+  "outputPrefix": "character",
+  "moderation": "low",
+  "openaiBaseUrl": "https://api.openai.com/v1",
+  "chat": { "engine": "flare", "quality": "medium", "complexity": "medium", "resolution": "1k", "fallback": "seedream" },
+  "morning": { "scheduleId": "", "engine": "sunburst", "quality": "medium", "complexity": "high", "resolution": "1k", "fallback": "seedream" },
+  "wallpaper": { "engine": "sunburst", "quality": "max", "complexity": "high", "resolution": "4k", "fallback": "seedream" },
+  "engines": {
+    "sunburst": "gpt-image-1.5",
+    "flare": "gpt-image-1-mini",
+    "seedream": "doubao-seedream-3-0-t2i"
+  },
+  "timeoutMs": 300000
+}

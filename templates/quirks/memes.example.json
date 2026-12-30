@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "description": "热加载词包示例：常用梗与轻松表达（修改后无需重启服务，下一轮自动生效）",
+  "items": [
+    {
+      "id": "demo-rubber-duck",
+      "meaning": "把卡住的问题讲一遍往往自己就能发现 bug",
+      "enabled": true,
+      "name": "小黄鸭调试法",
+      "howToPlay": "聊到改 bug 或卡壳时偶尔拿来调侃",
+      "scenes": ["边解释代码边发现问题", "找不到程序出错的原因"],
+      "avoid": "对方正为故障着急时先协助解决问题",
+      "cooldownTurns": 3,
+      "triggers": [
+        "调试",
+        "bug"
+      ]
+    },
+    {
+      "id": "demo-coffee",
+      "meaning": "下午犯困时提神喝的咖啡或茶",
+      "enabled": true,
+      "name": "续命咖啡",
+      "howToPlay": "对方说困了或下午干活没劲时",
+      "scenes": ["下午工作时犯困", "休息时聊起咖啡或茶"],
+      "triggers": [
+        "困了",
+        "提神"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+--- a/node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js
+@@ -802,4 +802,6 @@
+-					this.session.append("step/end", {
+-						turn,
+-						step
+-					});
++					try {
++						// Local extension v1: synchronous observers, after tool recovery.
++						this.dispatch.emit("agent/step-settling", { turn, step });
++					} finally {
++						this.session.append("step/end", { turn, step });
++					}
+@@ -861 +863 @@
+-			const { config, preparedCall } = await this.prepareRequest(turn, step, decision.selection, signal);
++			const { config, preparedCall, project } = await this.prepareRequest(turn, step, decision.selection, signal);
+@@ -894 +896,14 @@
+-				const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request);
++				let outgoing = request;
++				if (project) {
++					const messages = project(request);
++					if (!Array.isArray(messages)) {
++						if (messages instanceof Promise) messages.catch(() => {});
++						throw new TypeError("agent/request projection must return a synchronous message array");
++					}
++					if (messages !== request.messages) {
++						this.freezeMessages(messages);
++						outgoing = markAgentLoopRequest(Object.freeze({ ...request, messages }));
++					}
++					signal.throwIfAborted();
++				}
++				const stream = preparedCall?.stream(outgoing) ?? this.loopCtx.llm.stream(outgoing);
+@@ -1025,5 +1040,20 @@
+-		const proposedConfig = await this.dispatch.waterfall("agent/request", {
+-			turn,
+-			step,
+-			signal
+-		}, () => Promise.resolve(seedConfig));
++		// One registration per attempt, sealed when the waterfall returns.
++		// A retry gets a fresh slot even when it reuses the same signal.
++		let hooks = {}, prepare, project, proposedConfig;
++		const attempt = Object.freeze({
++			version: 1,
++			register(prepare, project) {
++				if (!hooks || hooks.prepare) throw new Error("agent/request attempt already claimed or closed");
++				if (typeof prepare !== "function" || (project !== undefined && typeof project !== "function"))
++					throw new TypeError("invalid agent/request hooks");
++				hooks = { prepare, project };
++			}
++		});
++		try {
++			proposedConfig = await this.dispatch.waterfall("agent/request", {
++				turn, step, signal, attempt
++			}, () => Promise.resolve(seedConfig));
++			({ prepare, project } = hooks);
++		} finally {
++			hooks = void 0;
++		}
+@@ -1036 +1066,3 @@
+-			preparedCall = await this.loopCtx.llm.prepareCall(proposedConfig, signal);
++			preparedCall = prepare
++				? await prepare(this.loopCtx.llm, proposedConfig, signal)
++				: await this.loopCtx.llm.prepareCall(proposedConfig, signal);
+@@ -1039 +1071 @@
+-			if (!(error instanceof LlmError) || error.code !== "NO_ADAPTER") throw error;
++			if (prepare || !(error instanceof LlmError) || error.code !== "NO_ADAPTER") throw error;
+@@ -1044,0 +1077 @@
++			project,
+@@ -1046,0 +1080,8 @@
++	}
++	freezeMessages(boundaryMessages) {
++		for (const message of boundaryMessages) {
++			if (this.frozenMessages.has(message)) continue;
++			deepFreeze(message);
++			this.frozenMessages.add(message);
++		}
++		Object.freeze(boundaryMessages);
+@@ -1110,6 +1151 @@
+-		for (const message of boundaryMessages) {
+-			if (this.frozenMessages.has(message)) continue;
+-			deepFreeze(message);
+-			this.frozenMessages.add(message);
+-		}
+-		Object.freeze(boundaryMessages);
++		this.freezeMessages(boundaryMessages);

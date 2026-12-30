@@ -1,0 +1,22 @@
+{
+  "name": "@zhaoyue-soul/shared",
+  "version": "1.0.0-alpha.2",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./scoped-tool": "./scoped-tool.mjs",
+    "./hostdeps": "./hostdeps.mjs",
+    "./voice-text": "./voice-text.mjs",
+    "./video": "./video.mjs",
+    "./channel-hints": "./channel-hints.mjs",
+    "./ffmpeg": "./ffmpeg.mjs",
+    "./instance": "./instance.mjs",
+    "./delivery-receipt": "./delivery-receipt.mjs",
+    "./qq-receipt": "./qq-receipt.mjs",
+    "./qq-document": "./qq-document.mjs",
+    "./quirk-store": "./quirk-store.mjs",
+    "./video-policy": "./video-policy.mjs",
+    "./douyin": "./douyin.mjs"
+  },
+  "license": "(MIT AND Apache-2.0)"
+}

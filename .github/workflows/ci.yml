@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-sanitize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Check release files and privacy
+        run: |
+          npm run sanitize-check -- --release
+          unpacked="$(mktemp -d)"
+          git archive HEAD | tar -xf - -C "$unpacked"
+          (cd "$unpacked" && npm run sanitize-check -- --archive)
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Quick regression suite
+        run: npm run test:quick
+
+      - name: Panel, rerank, and BGE query suites
+        run: >-
+          node --test
+          packages/soul-core/test/panel-overview.mjs
+          packages/soul-core/test/panel-retrieval.mjs
+          packages/soul-core/test/panel-memory.mjs
+          packages/soul-core/test/qq-query-embedding.mjs
+          packages/soul-core/test/qq-latency.mjs
+
+      - name: Set up Python for the Web smoke test
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Start a Web-only instance, bind the owner and verify a reply
+        run: |
+          python -m pip install playwright==1.62.0
+          if command -v google-chrome >/dev/null; then
+            browser=(--chromium "$(command -v google-chrome)")
+          else
+            python -m playwright install --with-deps chromium
+            browser=()
+          fi
+          python scripts/smoke-web.py "${browser[@]}"
+          python scripts/smoke-web.py --demo "${browser[@]}"

@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>房间语音回听</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+  body { max-width: 54rem; margin: 2rem auto; padding: 0 1rem; }
+  header { margin-bottom: 1.5rem; }
+  h1 { font-size: 1.75rem; margin-bottom: .5rem; }
+  h2 { font-size: 1.125rem; margin: 0; }
+  article { border: 1px solid GrayText; border-radius: .75rem; padding: 1rem; margin: 1rem 0; }
+  article p { margin: .3rem 0 .75rem; }
+  article audio { width: 100%; margin: .25rem 0 1rem; }
+  .controls { display: flex; flex-wrap: wrap; gap: .6rem .8rem; align-items: center; }
+  label { display: inline-flex; align-items: center; gap: .3rem; }
+  button, select, input { font: inherit; padding: .25rem .4rem; }
+  input[type=number] { width: 6em; }
+  input[type=file] { max-width: 16rem; }
+  #status { min-height: 1.5em; }
+</style>
+<main>
+  <header>
+    <h1>房间语音回听</h1>
+    <p>逐条回听录音，填写起止秒数可试听选段。导出的 v1 JSON 仅保存本页进度。</p>
+    <p>要录入 ERes2NetV2 声纹，请用 label_segments.py 生成并打开 labels-v2/index.html，标完全部片段后导出 v2 JSON。</p>
+    <div class="controls">
+      <button type="button" id="export">导出标记</button>
+      <label>继续上次标记 <input type="file" id="import" accept=".json,application/json"></label>
+    </div>
+    <p id="status" role="status"></p>
+  </header>
+  <div id="clips"></div>
+</main>
+<template id="entry">
+  <article>
+    <h2></h2>
+    <p class="details"></p>
+    <audio controls preload="none"></audio>
+    <div class="controls">
+      <label>标记
+        <select data-field="verdict">
+          <option value="">待确认</option>
+          <option value="owner">本人</option>
+          <option value="false_wake">误触发</option>
+          <option value="other">别人的声音</option>
+          <option value="uncertain">不确定</option>
+        </select>
+      </label>
+      <label>起点（秒） <input data-field="start" type="number" min="0" step="any" required></label>
+      <label>终点（秒） <input data-field="end" type="number" min="0" step="any" required></label>
+      <button class="preview" type="button">试听裁切</button>
+    </div>
+  </article>
+</template>
+<script id="recordings" type="application/json">@@CLIPS_JSON@@</script>
+<script>
+  const {trial, clips} = JSON.parse(document.getElementById('recordings').textContent);
+  const statuses = new Set(['owner', 'false_wake', 'other', 'uncertain']);
+  const modeNames = {wake: '唤醒', follow: '续聊', barge: '打断播报'};
+  const container = document.getElementById('clips');
+  const template = document.getElementById('entry');
+  const status = document.getElementById('status');
+  const controls = new Map();
+
+  function summary() {
+    const reviewed = [...controls.values()].filter(({verdict}) => verdict.value).length;
+    status.textContent = `${reviewed} / ${clips.length} 段已标记`;
+  }
+
+  function range(row) {
+    const start = row.start.valueAsNumber;
+    const end = row.end.valueAsNumber;
+    row.end.setCustomValidity('');
+    if (!row.start.reportValidity() || !row.end.reportValidity()) return null;
+    if (end <= start) {
+      row.end.setCustomValidity('终点要晚于起点');
+      row.end.reportValidity();
+      return null;
+    }
+    return {start_seconds: start, end_seconds: end};
+  }
+
+  for (const clip of clips) {
+    const card = template.content.firstElementChild.cloneNode(true);
+    const media = card.querySelector('audio');
+    const verdict = card.querySelector('[data-field=verdict]');
+    const start = card.querySelector('[data-field=start]');
+    const end = card.querySelector('[data-field=end]');
+    const row = {clip, verdict, start, end};
+    const title = [modeNames[clip.mode] || '录音', clip.wake_word].filter(Boolean).join(' · ');
+    card.querySelector('h2').textContent = title;
+    const details = [`${clip.duration.toFixed(2)} 秒`];
+    if (clip.trigger_time) {
+      const date = new Date(clip.trigger_time);
+      if (!Number.isNaN(date.getTime())) details.unshift(date.toLocaleString('zh-CN'));
+    }
+    if (clip.trigger > 0) details.push(`触发点 ${clip.trigger.toFixed(2)} 秒`);
+    card.querySelector('.details').textContent = details.join(' · ');
+    media.src = clip.url;
+    start.value = 0;
+    start.max = end.max = end.value = clip.duration;
+    let previewEnd = null;
+    verdict.addEventListener('change', summary);
+    end.addEventListener('input', () => end.setCustomValidity(''));
+    media.addEventListener('play', () => {
+      for (const other of container.querySelectorAll('audio')) {
+        if (other !== media) other.pause();
+      }
+    });
+    media.addEventListener('pause', () => { previewEnd = null; });
+    media.addEventListener('timeupdate', () => {
+      if (previewEnd !== null && media.currentTime >= previewEnd) {
+        media.pause();
+        media.currentTime = previewEnd;
+        previewEnd = null;
+      }
+    });
+    card.querySelector('.preview').addEventListener('click', async () => {
+      const cut = range(row);
+      if (!cut) return;
+      try {
+        media.currentTime = cut.start_seconds;
+        previewEnd = cut.end_seconds;
+        await media.play();
+      } catch {
+        previewEnd = null;
+        status.textContent = '音频无法播放，请确认录音和回听页在同一个试录目录里。';
+      }
+    });
+    controls.set(clip.id, row);
+    container.append(card);
+  }
+
+  document.getElementById('export').addEventListener('click', () => {
+    const reviewed = [];
+    for (const [event_id, row] of controls) {
+      if (!row.verdict.value) continue;
+      const cut = range(row);
+      if (!cut) return;
+      reviewed.push({event_id, verdict: row.verdict.value, ...cut});
+    }
+    const result = JSON.stringify({version: 1, trial, clips: reviewed}, null, 2) + '\n';
+    const url = URL.createObjectURL(new Blob([result], {type: 'application/json'}));
+    const link = document.createElement('a');
+    link.download = `review-${trial}.json`;
+    link.href = url;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  document.getElementById('import').addEventListener('change', async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    try {
+      const previous = JSON.parse(await file.text());
+      if (previous.version !== 1 || previous.trial !== trial || !Array.isArray(previous.clips)) {
+        throw new Error('wrong trial');
+      }
+      for (const entry of previous.clips) {
+        const row = controls.get(entry?.event_id);
+        const {verdict, start_seconds: start, end_seconds: end} = entry || {};
+        if (row && statuses.has(verdict) && Number.isFinite(start) && Number.isFinite(end)
+            && start >= 0 && start < end && end <= row.clip.duration) {
+          row.verdict.value = verdict;
+          row.start.value = start;
+          row.end.value = end;
+          row.end.setCustomValidity('');
+        }
+      }
+      summary();
+    } catch {
+      status.textContent = '无法读取这份标记。请选择当前批次导出的 JSON 文件。';
+    } finally {
+      event.target.value = '';
+    }
+  });
+
+  summary();
+</script>
+</html>

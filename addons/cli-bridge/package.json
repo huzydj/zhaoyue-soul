@@ -1,0 +1,14 @@
+{
+  "name": "@zhaoyue-soul/addon-cli-bridge",
+  "version": "1.0.0",
+  "description": "Optional owner-only async CLI task runner (Codex CLI / Antigravity CLI) and detached service restart bridge for zhaoyue-soul",
+  "type": "module",
+  "main": "./index.mjs",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.mjs"
+  },
+  "dependencies": {
+    "@zhaoyue-soul/shared": "1.0.0-alpha.2"
+  }
+}

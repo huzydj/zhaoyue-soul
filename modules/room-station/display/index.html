@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN" translate="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="google" content="notranslate">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./room.css">
+  <link rel="stylesheet" href="./frame.css">
+  <title>Zhaoyue Soul Display</title>
+</head>
+<body>
+  <main class="room">
+    <canvas aria-label="伙伴形象"></canvas>
+    <img id="album-frame" alt="收藏照片" hidden>
+    <aside class="panel" aria-label="状态看板">
+      <div class="panel-face">
+        <header class="panel-header">
+          <h1 id="assistant-name">Companion</h1>
+          <span id="avatar-state">载入中</span>
+        </header>
+        <div class="host-columns">
+          <section class="host" aria-labelledby="host-title">
+            <div class="host-heading">
+              <h2 id="host-title">Debian</h2>
+              <span id="sample-time" class="sample-time">连接中</span>
+            </div>
+            <div class="cpu-grid">
+              <div class="section-heading"><span>CPU 线程</span><span id="thread-count"></span></div>
+              <canvas id="cpu-grid" width="240" height="116" role="img" aria-label="Debian 逻辑 CPU 负载历史"></canvas>
+            </div>
+            <div id="metrics"></div>
+          </section>
+          <section class="host workstation" aria-labelledby="workstation-title">
+            <div class="host-heading">
+              <h2 id="workstation-title">Workstation</h2>
+              <span id="workstation-status" class="sample-time">连接中</span>
+            </div>
+            <div class="cpu-grid">
+              <div class="section-heading"><span>CPU 线程</span><span id="workstation-count"></span></div>
+              <canvas id="workstation-grid" width="240" height="116" role="img" aria-label="Workstation 逻辑 CPU 负载历史"></canvas>
+            </div>
+            <div id="workstation-metrics"></div>
+          </section>
+        </div>
+        <section class="ups" aria-labelledby="ups-title">
+          <div class="ups-heading">
+            <h2 id="ups-title">UPS</h2>
+            <span id="ups-status" class="ups-status">连接中</span>
+          </div>
+          <div id="ups-metrics"></div>
+        </section>
+      </div>
+    </aside>
+    <p id="status" role="status">正在载入形象…</p>
+    <button id="enable-audio" hidden>启用语音</button>
+    <div id="caption" aria-live="polite" aria-atomic="true" hidden>
+      <span id="caption-speaker"></span>
+      <span id="caption-text"></span>
+    </div>
+    <div class="room-controls" aria-label="房间显示设置" role="group" hidden>
+      <label>演出 <select id="preset" aria-label="演出预设">
+        <option value="natural">日常</option>
+        <option value="lively">活泼</option>
+        <option value="calm">安静</option>
+      </select></label>
+      <label><input id="subtitles" type="checkbox" checked>字幕</label>
+      <button id="view" title="切换半身与全身（V）" hidden></button>
+    </div>
+  </main>
+  <script type="module" src="./avatar.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "name": "@zhaoyue-soul/owner-compaction",
+  "version": "1.0.0-alpha.2",
+  "private": true,
+  "type": "module",
+  "main": "./index.mjs",
+  "dependencies": {
+    "@zhaoyue-soul/core": "1.0.0-alpha.2",
+    "@zhaoyue-soul/shared": "1.0.0-alpha.2"
+  },
+  "license": "MIT",
+  "description": "Two-layer companion-oriented context compaction and KV-cache prefix stabilization plugin for zhaoyue-soul."
+}
