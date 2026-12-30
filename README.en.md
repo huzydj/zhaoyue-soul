@@ -141,12 +141,22 @@ Authorized tools are available in the main web conversation, the owner’s QQ di
 
 ### ChatGPT SIWC and Antigravity ACP
 
-> **The code is open source. Your subscription is yours alone.** Both integrations are strictly for the account holder’s own use. Even if you @mention Zhaoyue yourself in a QQ group, it still counts as group chat. For groups and other users, configure a separate API authorized for that use.
+> **Who supports whom?**
+>
+> “Zhaoyue supports ChatGPT and Antigravity.” We can say that.
+>
+> “OpenAI and Google support Zhaoyue.” We’ll leave that one for them to write.
+>
+> Both providers document the interfaces. That documentation implies no endorsement of this independently maintained community project. We can explain how the adapters work and which requests qualify under our routing rules. We can’t determine your account eligibility on a provider’s behalf or guarantee continued access or immunity from account restrictions.
+
+**Both integrations are strictly for the account holder’s own use.** What matters is who initiated the request and whom it serves. You can own the server, sign in with your own account, pay for the subscription, and have a friend ask Zhaoyue in a group chat to write their weekly report. All four things can be true. It’s still your friend’s report.
+
+Even if you @mention Zhaoyue yourself in a QQ group, Soul treats it as group chat. For groups and other users’ direct messages, configure a separate API authorized for that use.
 
 - **[ChatGPT SIWC](https://developers.openai.com/siwc/quickstart)** requires an eligible account and separate permission to use your plan. Run Soul locally or on a server only you control. Only your own activity or automations you explicitly authorize may trigger plan usage. [Background tasks](docs/BACKGROUND-MODELS.md) use your plan only if you explicitly opt in separately. See [section 3.1 of OpenAI’s SIWC terms](https://openai.com/policies/sign-in-with-chatgpt-terms/).
 - **[Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/)** runs the unmodified `agy acp` on the Soul gateway host. The official CLI handles sign-in and executes tasks. Don’t extract credentials for other software, modify or bypass the runtime, or turn it into a raw model proxy for another agent. See the [Google Antigravity Terms of Service](https://antigravity.google/terms/).
 
-Don’t share, pool, or resell credentials or quotas, rotate accounts to evade limits, or expose a personal plan as a general-purpose API. The community maintains Zhaoyue independently. OpenAI and Google document these interfaces without implying endorsement of this project. See [model routing and fallback](docs/OWNER-BRAINS.md) for configuration details.
+Don’t share, pool, or resell credentials or quotas, rotate accounts to evade limits, or expose a personal plan as a general-purpose API. See [model routing and fallback](docs/OWNER-BRAINS.md) for configuration details.
 
 ### QQ, Bilibili, and Douyin
 
