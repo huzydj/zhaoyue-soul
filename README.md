@@ -1,90 +1,92 @@
 # zhaoyue-soul
 
-**一位 AI 伙伴，一段能换设备继续的对话。** 你可以在 B 站私信里分享视频，回到房间后用语音追问片尾的细节。也可以和桌宠商量周末去哪玩，打开 Web 接着列出门清单。
+> 碎碎念：本来只是想养条大肥鱼，从 Britneycode 的 [dsh-fish-soul](https://github.com/Britneycode/dsh-fish-soul) 起步，顺手搓了个自己的私设。结果越改越上头，东借鉴西缝合了一堆项目，QQ、B 站、桌宠、房间语音一路往上叠，现在她已经彻底入侵我的日常生活了。另外，这仓库的代码基本全是 AI 操劳写的，结构可能很烂，凑合看，请见谅。
 
-zhaoyue-soul 是基于 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 的自托管项目。仓库附带[示例角色“小汐”](templates/persona.example.json)。你可以换上自己的人格卡，教它新的说法，决定它何时主动找你。一套实例里，主人在不同入口共用同一段对话和记忆。
+[下载](#下载) · [安装](#搭建个人实例) · [Windows / WSL2](docs/WINDOWS-TEST.md) · [开发计划](ROADMAP.md) · [English](#english-quick-start)
 
-[免密钥试聊](#先在-web-聊起来) · [搭建个人实例](#搭建个人实例) · [Windows 与 WSL2](docs/WINDOWS-TEST.md) · [首版说明](CHANGELOG.md) · [路线图](ROADMAP.md) · [架构与源码](docs/ARCHITECTURE.md)
+zhaoyue-soul 是一个基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的自托管 AI 陪伴项目，支持 Web、QQ、B 站私信、Windows 桌宠和房间语音。
 
-A self-hosted AI companion with one shared conversation across Web, QQ, Bilibili, desktop and room voice. Start with the [Web quick start](#english-quick-start). Messaging accounts and companion hardware are optional.
+在 Web 端选一段对话作为主会话。绑定后，本人的私聊、桌宠和房间语音共用这段对话和记忆。停用某个渠道或更换账号不会切换主会话。其他人的私聊和群聊各自独立。
 
-**运行要求**　使用 Node.js 24.22.3 或更新的 24.x 版本和 npm。锁文件安装 DSH `0.4.0-rc.2`。已有实例请先读[跨版本升级和回退](docs/MIGRATION.md#dsh-04-升级)，工作区和日程会迁移存储格式。
+每个实例对应一个角色，可以编辑[示例角色卡](templates/persona.example.json)或导入自己的角色卡。多个角色请分开部署，分别设置数据目录和端口。
 
-## 下载与预览
+![Web 主会话演示](docs/images/intro.png)
 
-在 Releases 选择 **v1.0.0-alpha.2** 的源码包。Windows 推荐 `zhaoyue-soul-1.0.0-alpha.2.zip`，Linux 和 WSL2 可选 `zhaoyue-soul-1.0.0-alpha.2.tar.gz`。两个包内容相同。用 `Get-FileHash 文件名` 或 `sha256sum 文件名` 对照同版的 `SHA256SUMS`，再解压进入 `zhaoyue-soul`。首次安装需要联网。安装依赖的体积大于源码，请在可写的本地目录操作。
+## 主要功能
 
-只想先养一只桌宠，可以单独下载配套仓 **zhaoyue-desktop-pet** 的 Windows x64 Lite 包。月牙猫能离线运行，Lite 对话需自备兼容接口。要延续 Web 中的对话，请按[桌宠连接指南](docs/WINDOWS-TEST.md#desktop-test)切换到完整版。两种模式的本地历史独立。
+- **QQ 私聊**可以合并处理连续发来的文字、图片、文件和转发记录。分段回复时收到新消息，会暂停发送，把还没开始发送的段落和新消息一起交给模型处理。
+- **B 站**支持私信和视频分享。配置[视频分析服务](addons/deep-video/README.md)后，可以根据分镜和字幕追问细节。B 站私信及其后续回复不能调用工具。
+- **桌宠和房间语音**只在发起对话的一端播放回复。桌宠语音和屏幕共享可以分开用，房间语音每轮验证声纹。
+- **工具调用**支持搜索、管理日程和调用插件。另行接入 [Open Terminal](#操作电脑) 后，可以在授权的电脑上执行命令、处理文件、操作浏览器和桌面。
+- **记忆和词包**可以手动编辑，也可以从聊天中提取。每个词条可设置用法、适用场景和使用间隔。手动维护的词条优先于同名自学词条。
+- **主动消息**默认关闭。定时提醒和系统故障通知可以单独设置。
+- **绘图**可以接自己的 HTTP 接口、OpenAI 兼容服务或 ComfyUI 工作流。QQ 私聊支持后台绘图和批量回传。私人相册保存原图、配文和创作记录，房间专屏可轮播收藏。
 
-![本地演示中，绑定主会话后找回上文的暗号](docs/images/intro.png)
+[绘图设置](docs/images/drawing.png) · [手机相册](docs/images/album.png) · [版本记录](CHANGELOG.md)
 
-[查看绘图设置](docs/images/drawing.png) · [手机相册示意](docs/images/album.png)　截图使用临时实例和演示数据，试聊不会自动启用绘图或生成图片。
+## 后续计划
 
-## 下载后能做什么
+近期计划改进长期记忆检索，支持在桌宠 Lite 和 Soul 之间迁移角色和记忆，并统一桌宠的皮肤管理。目前两边各自保存数据，切换模式不会自动迁移。
 
-| 场景 | 仓库提供 | 你需要准备 |
+房间感知目前只有[接口和温湿度示例](docs/SENSOR-EXTENSION.md)。后续考虑接入 Home Assistant，根据房间状态决定是否推迟主动消息。设备和判断规则由用户配置。
+
+后续开发以个人私聊、B 站视频、桌宠和房间语音为主。好友私聊、群聊、抖音和自动浏览优先维护兼容性。详见[开发计划](ROADMAP.md)。
+
+## 下载
+
+在对应仓库的 Releases 里选择 `v1.0.0-alpha.2`。
+
+| 用途 | 仓库 | 文件 |
 | --- | --- | --- |
-| Web 私聊 | 角色卡、主会话、记忆检索和设置面板 | 试用演示无需密钥。自由对话需要可用的模型接口和凭据 |
-| QQ 与 B 站 | QQ 私聊、B 站私信、分享视频的预览与讨论 | QQ 需要 OneBot 11 服务，B 站需要扫码登录。分镜和字幕分析另需视频服务 |
-| 桌宠 | 对话和语音接口，另支持屏幕陪看 | Windows 客户端 `zhaoyue-desktop-pet` 单独提供源码，也可按[客户端协议](modules/desktop-companion/PROTOCOL.md)自行接入。屏幕陪看需要[单独授权](docs/INSTANCE.md#桌宠屏幕共享) |
-| 绘图与相册 | 场景绘图、四格表情、私人相册和收藏轮播 | 按需启用[绘图插件](addons/character-draw/README.md)，可接自己的 HTTP 接口、OpenAI 兼容服务或 ComfyUI |
-| 房间语音与专屏 | 唤醒、说话人验证、播报，可选 PNG 形象、Live2D 或纯相框 | 语音需要麦克风、扬声器、唤醒模型、声纹和语音服务。[专屏](modules/room-station/display/model/README.md)可从一张 PNG 开始 |
+| 部署 Soul | 本仓库 | `zhaoyue-soul-1.0.0-alpha.2.zip` 或同名 `tar.gz`，内容相同 |
+| Windows 桌宠 | `zhaoyue-desktop-pet` | `zhaoyue-desktop-pet-Lite-1.0.0-alpha.2-win-x64.zip`，支持离线使用、直连模型和连接 Soul |
 
-一个实例对应一位 AI 伙伴。想让多个角色分别保有自己的关系、记忆和说话习惯，可以运行多个独立实例或容器，每个实例使用自己的数据目录和端口。
+用 `Get-FileHash 文件名` 或 `sha256sum 文件名` 对照同版的 `SHA256SUMS`。下文命令在 Soul 源码根目录执行。旧实例请先看[备份与迁移](docs/MIGRATION.md#dsh-04-升级)，DSH 0.4 调整了工作区和日程的存储格式。
 
-主要入口是主人私聊、B 站视频分享、桌宠和房间语音。项目也保留了来自 [dsh-fish-soul](https://github.com/Britneycode/dsh-fish-soul) 的好友私聊、群聊、自动浏览和抖音等可选功能。**持续的房间感知尚未接入**。已有[传感器扩展示例](docs/SENSOR-EXTENSION.md)可按需读取温湿度。
+<a id="先在-web-聊起来"></a>
 
-## 先在 Web 聊起来
+## Web 演示
 
-### 不填密钥，先试三句话
+以下演示使用固定回复，无需密钥。要正常聊天，直接看[搭建个人实例](#搭建个人实例)。
 
-准备 **Node.js 24（至少 24.22.3）** 和 npm。下载源码，解压后在含有 `package.json` 的目录里执行。原生 Windows 请用 PowerShell 7，把 `npm` 换成 `npm.cmd`。首次安装需能访问 npm 注册表。
+安装 Node.js 24.22.3 或更新的 24.x 版本和 npm。原生 Windows 请用 PowerShell 7，把命令里的 `npm` 换成 `npm.cmd`。
 
 ```sh
 npm ci
 npm run demo
 ```
 
-安装时会校验并更新**本项目内**的 DSH 主循环，供单次选模、发送前整理消息和清退作废回复使用。请保留 npm 安装脚本。可运行 `npm run loop:check` 验证结果。全局 DSH 不受影响。详见[补丁与回退说明](scripts/dsh/README.md)。
-
-在本机浏览器打开终端打印的链接。如出现「继续」请点击，重启常驻实例后可从列表选回原会话。这个链接能访问本机的 DSH 工具，请勿转发。
-
-| 在新会话里依次发送 | 你会看到 |
-| --- | --- |
-| 你好 | 收到本地演示提示。等回复结束，点标题栏的「绑定主会话」并确认 |
-| 本次暗号是蓝莓气泡 | 收到暗号 |
-| 暗号是什么 | 历史中有蓝莓气泡 |
-
-这里实际运行 DSH、对话界面和会话绑定。回答来自本机固定应答器，只用于体验上述步骤，无法自由对话。按 **Ctrl+C** 退出，正常退出会清理临时实例。每次演示都从头开始。
+打开终端打印的链接，新建会话。发 `你好`，等回复结束后点击「绑定主会话」。依次发送 `本次暗号是蓝莓气泡` 和 `暗号是什么`，检查回复中是否有「蓝莓气泡」。按 Ctrl+C 退出并清理演示数据。登录链接仅供本人使用。
 
 ## 搭建个人实例
 
-准备可用的模型服务和凭据。下方使用[示例角色“小汐”](templates/persona.example.json)创建独立实例。请将个人配置、密钥、聊天数据、设备素材和私有插件保存在源码仓库外。无需原作者的实例或上游源码目录。
+<a id="选一个运行环境"></a>
 
-### 选一个运行环境
+### 运行环境
 
-下表列出本版核心流程的实测范围，包含安装时自动应用项目内的 DSH 主循环补丁。
+需要 **Node.js 24.22.3 或更新的 24.x 版本**、npm 和可用的模型接口。首次安装需要联网。
 
-| 平台（x64） | Web 主流程 | 环境要求和范围 |
-| --- | --- | --- |
-| Debian 13 | 通过 | 干净容器使用 tar.gz 和独立普通用户，无需图形桌面 |
-| Ubuntu 24.04 | 通过 | 干净容器使用 ZIP，需 `unzip`。可选的 Antigravity 派发受系统工具版本限制 |
-| Windows 11 原生 | 通过 | ZIP、PowerShell 7 和 `npm.cmd`。在有管理员权限的测试账户中运行，未覆盖受管控的普通账户。配置与数据请放在支持硬链接和目录联接的本地 NTFS 卷，自行核对访问权限 |
-| WSL2 Ubuntu 24.04 | 通过 | 在 Linux 主目录解压 tar.gz，使用 Linux 版 Node。已从 Windows 浏览器和 .NET 桌宠客户端验证本机回环访问 |
+- **Debian 13、Ubuntu 24.04** 按下方步骤安装，无需图形桌面。
+- **Windows 11、WSL2 Ubuntu 24.04** 见 [Windows 安装指南](docs/WINDOWS-TEST.md)。原生 Windows 用 PowerShell 7 和本地 NTFS 目录。WSL2 用 Linux 版 Node，源码放在 Linux 主目录。两边不要共用 `node_modules`。
 
-以上测试使用 Node.js 24.24.0、npm 11.21.3 和独立实例。Web 主流程包括安装、初始化、自检、启动、浏览器登录、首聊、主会话绑定、续聊、记忆检索、词包编辑和重启恢复。平台测试使用固定应答的模拟模型，无法验证真实模型质量、订阅或第三方登录。语音设备、声纹和图形显示需另测。Windows 原生与 WSL2 均已用 .NET 客户端验证表情、文字流和重启后恢复投递回执。macOS、ARM64 和其他 Node 主版本尚未验证。
+本版仍有未解决的 npm 依赖告警。请保留锁文件，先在本机使用。**终端打印的登录链接可以访问 DSH 工具，请勿转发或把管理入口开放到公网。**
 
-安装时 npm 可能报告依赖告警或跳过部分依赖的安装脚本。请保留锁文件并核对 `npm run loop:check`。本版仍有未解决的依赖告警，建议先在本机试用，勿将管理入口直接放到公网。
+<details>
+<summary>依赖、安装脚本和实测范围</summary>
 
-首次安装需下载 DSH 和对应平台的文档处理组件。若安装长时间停在下载阶段，可用 `npm ci --loglevel=http` 查看进度。请勿在 Windows 与 WSL2 间复制 `node_modules`。可选的 [Antigravity 派发](addons/cli-bridge/README.md) 需要 Linux Landlock 和支持它的 `setpriv`。Ubuntu 24.04 自带版本缺少对应参数，派发会停止，Web 和桌宠可单独使用。
+精简版 Linux 需要 CA 证书、`tar` 和 `gzip`，解压 ZIP 用 `unzip`。手动安装 [Node 24](https://nodejs.org/dist/latest-v24.x/) 还需要下载工具和 `xz`。数据目录需要支持硬链接，原生 Windows 另需目录联接。
 
-Windows 用户请按[原生 PowerShell 与 WSL2 指南](docs/WINDOWS-TEST.md)操作。桌宠客户端在 Windows 上运行，可连接原生网关或通过本机回环访问 WSL2 网关。原生设备桥另需系统自带的 Windows PowerShell 和同一用户的 DPAPI，Linux 与 WSL2 使用 Linux 文件系统中的 `0600` 令牌。详见[桌宠选测](docs/WINDOWS-TEST.md#desktop-test)。
+`npm ci` 安装 DSH `0.4.0-rc.2` 和文档处理组件。请保留安装脚本，项目会给本地 DSH 应用[主循环补丁](scripts/dsh/README.md)，不影响全局安装。可用 `npm run loop:check` 检查。下载慢时用 `npm ci --loglevel=http` 查看进度。
+
+以上平台均为 x64，使用 Node.js 24.24.0、npm 11.21.3 和模拟模型测试过安装、登录、绑定、续聊、记忆检索、词包编辑和重启恢复。Windows 和 WSL2 还测过桌宠连接。Windows 网关用的是有管理员权限的账户。
+
+平台测试不含真实订阅、第三方账号和语音设备。macOS、ARM64 和其他 Node 主版本未测。Ubuntu 24.04 自带的 `setpriv` 缺少 [Antigravity 派发](addons/cli-bridge/README.md)所需的 Landlock 参数，不影响 Web 和桌宠。
+
+</details>
 
 ### 1. 在 Linux 初始化一个新实例
 
-下载并解压源码，或克隆仓库。先运行 `node -v` 和 `npm -v`，确认 Node 为 24.22.3 或更新的 24.x 版本。安装需能通过 HTTPS 访问 npm。精简系统请准备 CA 证书，以及 `tar` 和 `gzip` 或 `unzip`。配置和数据目录需支持文件硬链接。若手动安装 [Node 24 官方压缩包](https://nodejs.org/dist/latest-v24.x/)，还需下载工具和 `xz`。只有房间服务、开发测试或依赖需要从源码编译时，才需另行准备对应工具。
-
-从源码根目录执行。如果已经在这一目录安装过演示依赖，可以跳过 `npm ci`。请先检查当前终端的 `ZHAOYUE_CONFIG`、`DSH_HOME`、`DSH_APP_DIR`、`DSH_BIN` 和 `DSH_PROFILE` 有没有指向其他实例。以下命令只在新建目录成功后复制模板。若目录已存在，请另选目录或参阅[迁移指南](docs/MIGRATION.md)。每步成功后再继续。
+先用 `node -v` 和 `npm -v` 确认版本。已有其他实例时，先检查 `ZHAOYUE_CONFIG`、`DSH_HOME`、`DSH_APP_DIR`、`DSH_BIN` 和 `DSH_PROFILE` 是否还指向旧目录。已在这个目录运行过演示，可以跳过 `npm ci`。
 
 ```sh
 npm ci
@@ -96,73 +98,93 @@ mkdir "$HOME/.config/zhaoyue" &&
   npm run init
 ```
 
-安装时请留意 npm 的依赖和安装脚本提示。测试期间保持本机监听，避免直接使用 `npm audit fix --force` 改写锁文件。
+初始化后，`instance.json`、`.env` 和 `state/` 都在 `~/.config/zhaoyue/`。配置、密钥、聊天记录和个人素材应留在源码仓库外。
 
-初始化会在配置旁创建 `.env` 和默认数据目录 `state/`。**每个新终端都要重新执行上面的 `export`**。省略配置路径时，启动器默认使用仓库根目录的 `.env` 和 `state/`，不会自动查找你的 `instance.json`。`DSH_HOME` 优先于 `stateDir`。迁移旧数据请先读[迁移指南](docs/MIGRATION.md)。
+**每次开新终端，都要重新执行上面的 `export`。** 没指定配置路径时，启动器默认从仓库根目录读取 `.env` 和 `state/`。`DSH_HOME` 会覆盖配置里的 `stateDir`。
 
-首次初始化意外中断时，保留原配置、角色卡和初始词包，在原目录用相同参数重新运行 `npm run init` 即可续装。若提示内容变动，请先核对文件。初始化完成后，再次执行不会补回你主动删除的词条。
+首次初始化中断时，保留已有文件，在原目录用相同参数重新执行 `npm run init`。初始化完成后再执行，不会恢复已删除的词条。
 
-### 2. 配好模型并启动
+### 2. 配置模型并启动
 
-在 `~/.config/zhaoyue/.env` 填写 `ZHAOYUE_API_KEY`。[最小模板](templates/instance.example.json)使用 DeepSeek 的 OpenAI 兼容文本接口。请核对账号可用的模型 ID。更换服务时，按提供方修改 `model.baseURL`、`model.id`、`model.api` 和 `model.apiKeyEnv`，再执行 `npm run init`。`apiKeyEnv` 填环境变量名，密钥留在私有环境中。
+在 `~/.config/zhaoyue/.env` 填写 `ZHAOYUE_API_KEY`。[默认配置](templates/instance.example.json)使用 DeepSeek 文本接口，请核对模型 ID 是否在账号的可用列表里。
+
+换模型服务时，修改 `instance.json` 中的 `model.baseURL`、`model.id`、`model.api` 和 `model.apiKeyEnv`，再执行 `npm run init`。`apiKeyEnv` 填环境变量名，密钥放在 `.env`。
 
 ```sh
 npm run doctor -- --sources --models
 npm start
 ```
 
-`doctor` 离线检查配置与文件。第一条成功的回复可以验证模型连接。DSH 打印的登录链接可以访问宿主工具，请仅在可信环境打开，勿转发或直接暴露到公网。
+`doctor` 只检查本地配置和文件。模型能否连接，需要启动后实际发一条消息确认。
 
 ### 3. 绑定主会话
 
-打开终端中的登录链接，新建会话并发一句“你好”。等回复结束，点击标题栏的 **绑定主会话** 并确认。看到 **已绑定主会话** 后，可以试着说“请记住我喜欢无糖茶”。
+打开终端打印的登录链接，新建会话。发一条消息，等回复结束，点击标题栏的「绑定主会话」并确认。「伙伴 → 使用引导」应显示「基础就绪 2/2」。
 
-这条真实的 DSH 对话就是主会话。接入、停用或更换聊天平台账号，主会话仍保留原历史。以后只在确实想改用另一段历史时换绑。绑定后的有效 Web 问答会进入主人短期记录，之前的问答不会补录。最小模板默认关闭长期记忆的自动提取。
-
-想验证长期记忆，可以先在「伙伴 → 记忆 → 记忆与待办」给主人手动记一条虚构偏好，在「检索与调试」用其中的关键词查询。后来才启用嵌入模型时，请在「向量与自动记」测试连接、保存设置，并按界面提示补齐缺项或构建索引。旧记忆的向量覆盖率可在这里查看。
-
-打开左侧 **伙伴 → 使用引导**，确认“配置主聊模型”和“绑定主会话”都已完成。看见「基础就绪 2/2」就可以继续使用 Web，其他项按需开启。
-
-主人 Web、QQ 私聊、桌宠和本轮通过声纹验证的房间语音可以使用实例已授权的工具。B 站主人私信能接着同一段对话聊、回忆往事、讨论视频，**该私信和视频后续回复都不能调用工具**。其他用户的私聊和群聊各用独立会话。具体流程见[消息流与权限](docs/ARCHITECTURE.md)。
+绑定后的 Web 问答会进入短期记录，之前的问答不会补录。默认关闭长期记忆自动提取。在「伙伴 → 记忆 → 记忆与待办」可以手动添加记录，在「检索与调试」里搜索。后续启用嵌入模型时，到「向量与自动记」补建索引。
 
 <a id="english-quick-start"></a>
 
 <details>
 <summary>English quick start</summary>
 
-Leave npm install scripts enabled. The installer verifies and patches the local DSH agent loop. Check it with `npm run loop:check`.
+Use Node.js 24.22.3 or a later 24.x release. Keep npm install scripts enabled. The installer patches the local DSH agent loop. Verify it with `npm run loop:check`.
 
-With Node.js 24.22.3 or a later 24.x release, run `npm ci` and `npm run demo` in the source directory for a disposable local demo. Open the printed URL, click **继续**, send `你好`, bind the chat, then send `本次暗号是蓝莓气泡` and ask `暗号是什么`. Press Ctrl+C to exit. The demo uses scripted replies and needs no API key.
+For a temporary demo, run `npm ci` and `npm run demo`. Open the local URL, send `你好`, then click **绑定主会话** once the reply finishes. Send `本次暗号是蓝莓气泡` and ask `暗号是什么`. Replies are scripted. Ctrl+C removes the demo data on a normal exit.
 
-For a persistent instance on native Windows or WSL2, see the [Windows walkthrough](docs/WINDOWS-TEST.md). On Linux, run the shell blocks in steps 1 and 2 from the repository root. Between them, set `ZHAOYUE_API_KEY` in `~/.config/zhaoyue/.env` and verify the model ID in `instance.json`. Run `npm run init` again after changing the model. Keep `ZHAOYUE_CONFIG` set in every terminal and check for an existing `DSH_HOME` override. Keep the login URL private. Open it, send a message, wait for the reply, then click **绑定主会话** and confirm. Verified Web exchanges enter the owner's short-term stream from the next turn.
+For a persistent instance, follow the [Windows or WSL2 guide](docs/WINDOWS-TEST.md) or the two Linux command blocks above. Set `ZHAOYUE_API_KEY` in `~/.config/zhaoyue/.env` and check the model ID in `instance.json` before starting. Run `npm run init` again after editing the model. Set `ZHAOYUE_CONFIG` in each shell and check for an existing `DSH_HOME` override. Keep the login URL private. Bind a conversation after the first reply.
 
 </details>
 
-## 按需接入
+## 可选功能
 
-默认模板关闭外部消息渠道、桌宠与房间桥、主动搭话和可选插件。修改模型、插件或桥配置后，重新执行 `npm run init` 并重启实例。
+默认只启用 Web。修改模型、插件或设备桥配置后，重新执行 `npm run init` 并重启实例。
 
-- **角色与表达**　按[实例指南](docs/INSTANCE.md)导入自己的角色卡，或直接编辑实例中的示例角色。在[词包与表达](docs/QUIRKS.md)里可以查看、纠正或接管自学词条。
-- **模型与告警**　[主聊模型](docs/OWNER-BRAINS.md)和[后台任务模型](docs/BACKGROUND-MODELS.md)分别配置。「配置与回退顺序」列出预期路径以及每个入口最近一次实际请求，后台任务有单独的回执。订阅回退到普通 API 可能产生费用。打开「运行总览 → 系统通知」查看首次故障、恢复和投递状态。启用 QQ 并填写主人号码后可接收私聊告警。
-- **QQ 私聊**　按[渠道指南](docs/CHANNELS.md)配置 OneBot 和 `core.masterQqUin`。只想服务主人时，打开「仅主人私聊」或设 `core.qq.ownerOnly: true`。这会排除其他好友和所有群聊。
-- **B 站私信**　用伙伴账号登录，将主人的 UID 填到 `core.bili.masterUid`，开启 `enabled` 与 `autoReply`。打开「仅主人私信」或设 `core.bili.ownerOnly: true`，可排除互关和白名单里的其他人。只收私信时可关闭 `core.bili.browse.enabled`。两个平台的 [`ownerOnly`](docs/CHANNELS.md#owner-only-chats) 分别设置，默认均为 `false`。
-- **抖音**　[可选渠道](docs/CHANNELS.md#3-douyin-optional)随项目安装，默认关闭。启用后才加载专用浏览器、私信和浏览服务。
-- **视频与评论**　分镜和字幕分析要启用[深看视频](addons/deep-video/README.md)并接入兼容的视频服务。请同时核对[独立摘要回传模型](docs/BACKGROUND-MODELS.md) `core.chatModels.biliSummary` 和对应凭据。同时接入 QQ 和 B 站时，主人在 QQ 私聊中明确要求留评可能触发公开发布，这条路径独立于自动浏览。网关在提交前收到撤回会取消该次留评。请求发出后，请到 B 站核实并按需删除。
-- **绘图与表情**　[启用绘图插件](addons/character-draw/README.md)后，在「角色 → 绘图设置」里接入服务、[导入工作流](addons/character-draw/PANEL.md)、预览提示词和调整后处理。预览不访问绘图服务。主人 QQ 私聊的日常图可在后台绘制，同轮按顺序看图配文、合并回传。插件默认关闭。
-- **私人相册**　在「角色 → 私人相册」按日期、服装、场景和引擎找图，查看配文与创作背景，收藏或下载原图。手机使用原有的已登录面板。房间相框默认关闭，开启后只轮播收藏。请将生成目录、画史、密钥和相册保留在实例中。
-- **桌宠与房间**　最小模板可用 `npm run init -- --with-bridge` 开桥。若已显式关闭 `bridge.enabled`，先改为 `true`。按[桥接指南](modules/desktop-companion/README.md)分别配置两个客户端的令牌。先在 Web 首聊并绑定主会话，再按 Windows 桌宠独立源码包里的 README 和 `docs/CONNECTION.md` 连接。默认星球无需下载美术或 Cubism。只有选用 Live2D 时才需要按 `docs/LIVE2D.md` 自备模型和运行库。桌宠可在聊天框单独使用语音，查看屏幕需要开启共享。
+Web 主会话、主人 QQ 私聊、桌宠和通过本轮声纹验证的房间语音可以调用已授权的工具。
 
-房间端另需 Python 3.11 及以上版本。参考[房间配置](docs/INSTANCE.md#接入房间)和[语音服务](docs/LOCAL-SPEECH.md)准备设备并录入声纹。桌宠与专屏可共用[一份 PNG 形象清单](modules/room-station/display/model/README.md)，无需 Cubism。只有选用 Live2D 才需要从 [Live2D 官方下载 Web SDK](https://www.live2d.com/zh-CHS/sdk/download/web/)并准备 Core 和适配器。配置完成后，可在使用同一 `ZHAOYUE_CONFIG` 的独立终端分别运行 `npm run room:voice` 和 `npm run room:display`。房间录音默认在本机转写，聊天内容、附件和合成文本可能发往所选服务。
+### QQ、B 站和抖音
 
-## 使用与开发资料
+- [QQ](docs/CHANNELS.md) 需要 OneBot 11，`core.masterQqUin` 填自己的 QQ 号。
+- [B 站](docs/CHANNELS.md#2-bilibili-optional)用机器人账号扫码登录，`core.bili.masterUid` 填自己的 UID，开启 `enabled` 和 `autoReply`。只收私信可以关闭 `core.bili.browse.enabled`。分析视频还需配置[摘要模型](docs/BACKGROUND-MODELS.md) `core.chatModels.biliSummary`。
+- [抖音](docs/CHANNELS.md#3-douyin-optional)只在启用后加载。
 
-- [部署示例](templates/deploy/README.md) · [备份与恢复](docs/RECOVERY.md) · [时区与日界](docs/TIME.md)
-- [系统架构、数据流与代码入口](docs/ARCHITECTURE.md) · [进阶配置示例](templates/background.example.json) · [提示词缓存](docs/CACHE-PREFIX-GUIDE.md)
-- [首版范围与已知限制](CHANGELOG.md) · [后续计划](ROADMAP.md) · [独立安装与升级验收](docs/INSTANCE-ACCEPTANCE.md)
-- [贡献与测试](CONTRIBUTING.md) · [安全说明](SECURITY.md)
+只供自己使用时，建议分别打开「仅主人私聊」和「仅主人私信」。对应的配置项是 [`core.qq.ownerOnly` 和 `core.bili.ownerOnly`](docs/CHANNELS.md#owner-only-chats)，默认均为 `false`。
+
+同时接入 QQ 和 B 站后，在主人 QQ 私聊里明确要求留评可能会**公开发布评论**。关闭自动浏览不会关闭这项功能。提交前撤回请求可以取消，提交后需到 B 站核实和删除。
+
+### 操作电脑
+
+Open Terminal 需要单独部署。DSH 提供 MCP 客户端，Soul 根据消息来源、工具和目标主机检查权限。安装桌宠不会自动开启电脑控制。
+
+在 DSH 的 MCP 配置里添加服务，服务名填 `openterminal`。再到 Soul 的「可选接入 → 桌面桌宠 → 可信主机列表」填写允许操作的主机编号并保存。新实例默认不授权任何主机。
+
+Soul 只开放 [8 个 Open Terminal 方法](packages/soul-core/lib/device-policy.js)。每次调用都要指定已授权的主机。桌面截图还要求该主机正在共享屏幕。停止共享不会撤销命令执行和文件操作权限。要禁用 Open Terminal，清空可信主机列表并保存。
+
+### 桌宠和房间设备
+
+执行 `npm run init -- --with-bridge` 开启[设备桥](modules/desktop-companion/README.md)。如果之前设置了 `bridge.enabled: false`，先改为 `true`。桌宠和房间语音分别使用独立令牌。
+
+- 桌宠自带月牙猫。先绑定主会话，再按桌宠仓库的 `docs/CONNECTION.md` 连接。见 [Windows 和 WSL2 连接测试](docs/WINDOWS-TEST.md#desktop-test)。[屏幕共享](docs/INSTANCE.md#桌宠屏幕共享)需要单独授权，备用模型默认收不到截图。
+- 桌宠当前源码支持 Lite 和 Soul 共用本机 MiniCPM-V 4.7 1B 组件，两种模式分别启用。`alpha.2` 免安装包仅 Lite 支持此组件。
+- [房间语音](docs/INSTANCE.md#接入房间)需要 Python 3.11 或更高版本、麦克风、扬声器、唤醒模型、声纹和[语音服务](docs/LOCAL-SPEECH.md)。录音默认在本机转写，聊天内容、附件和合成文本可能发往所选服务。
+- [房间专屏](modules/room-station/display/model/README.md)支持 PNG、Live2D 和相框。Live2D 需自备模型、适配器和 [Cubism Core](https://www.live2d.com/zh-CHS/sdk/download/web/)。
+
+语音和专屏分别用 `npm run room:voice`、`npm run room:display` 启动。每个终端都要设置同一个 `ZHAOYUE_CONFIG`。
+
+### 面板设置
+
+- [角色卡](docs/INSTANCE.md)和[词包](docs/QUIRKS.md)在首次初始化时导入，之后在面板里编辑。
+- 启用[绘图插件](addons/character-draw/README.md)后，在「角色 → 绘图设置」中[导入工作流](addons/character-draw/PANEL.md)、预览提示词和调整后处理。预览不会请求绘图接口。相册可按日期、服装、场景和引擎筛选。
+- [主聊模型](docs/OWNER-BRAINS.md)和[后台任务模型](docs/BACKGROUND-MODELS.md)分别配置。面板里可以查看回退顺序和最近实际使用的模型。订阅回退到普通 API 可能产生费用。「运行总览 → 系统通知」记录故障和恢复时间，也可以通过 QQ 私聊接收通知。
+
+## 其他文档
+
+- [架构和工具权限](docs/ARCHITECTURE.md) · [客户端协议](modules/desktop-companion/PROTOCOL.md) · [提示词缓存](docs/CACHE-PREFIX-GUIDE.md) · [进阶配置](templates/background.example.json)
+- [部署示例](templates/deploy/README.md) · [备份与恢复](docs/RECOVERY.md) · [时区与日界](docs/TIME.md) · [安装与升级验收](docs/INSTANCE-ACCEPTANCE.md)
+- [贡献指南](CONTRIBUTING.md) · [安全说明](SECURITY.md)
 
 ## 来源与许可
 
-本项目基于 DeepSeek Harness，从 Britneycode 的 [dsh-fish-soul](https://github.com/Britneycode/dsh-fish-soul) 演进而来。其他集成、参考项目及其许可见 [NOTICE](NOTICE)。
+项目基于 DeepSeek Harness，从 Britneycode 的 [dsh-fish-soul](https://github.com/Britneycode/dsh-fish-soul) 演进而来。其他集成和参考项目见 [NOTICE](NOTICE)。
 
-项目主体源码采用 [MIT](LICENSE)。[深看视频插件](addons/deep-video/)和[共享视频解码器](packages/shared/video.mjs)保留 [Apache-2.0](LICENSE-APACHE-2.0)。本源码包不含美术素材、Live2D 模型、Cubism Core 或含 Cubism Web Framework 的适配器。[素材声明](LICENSE-ASSETS-NC)仅说明源码与美术的范围。
+主体源码采用 [MIT](LICENSE)。[深看视频插件](addons/deep-video/)和[共享视频解码器](packages/shared/video.mjs)保留 [Apache-2.0](LICENSE-APACHE-2.0)。本仓库不含美术素材、Live2D 模型、Cubism Core 或含 Cubism Web Framework 的适配器。详见[素材声明](LICENSE-ASSETS-NC)。

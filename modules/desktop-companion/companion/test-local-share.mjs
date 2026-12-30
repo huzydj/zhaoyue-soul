@@ -263,6 +263,22 @@ test('late discard wins after server expiry', async t => {
   assert.equal(f.saved.length, 0);
 });
 
+test('a stopped client cannot send late clues or questions into a new share', async t => {
+  const f = await scenario(t);
+  await f.post('heartbeat', { observations, sourceEpoch: 1 });
+  await f.post('stop', { remember: false });
+  const next = await call(f.service, null, null, {
+    minutes: 15, deliveryVersion: 2, displayAck: true, localObservation: true,
+  });
+  const closed = { status: 410, code: 'companion_closed' };
+  await assert.rejects(f.post('heartbeat', { sourceEpoch: 2, observations: '迟到的记录' }), closed);
+  await assert.rejects(f.post('chat', { sourceEpoch: 2, text: '旧问题', imageBase64, observations }), closed);
+  assert.equal(f.calls.length, 0);
+  await call(f.service, next.id, 'chat', { text: '新问题', imageBase64, sourceEpoch: 0 });
+  assert.equal(f.calls.length, 1);
+  assert.doesNotMatch(f.calls[0].text, /挑战完成|迟到的记录|旧问题/);
+});
+
 test('panel discard never writes memory', async t => {
   const f = await scenario(t);
   await f.post('stop', { pending:true, observations });

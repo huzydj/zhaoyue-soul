@@ -440,6 +440,37 @@ test('the real wire retains local highlights alongside timeline entries with bou
   assert.doesNotMatch(JSON.stringify([logs, wire.at(-1), agent.session.snapshotEvents()]), /重点保留甲|画面末尾乙|data:image/);
 });
 
+test('heartbeat clues reach manual questions, then privacy pause and stop clear the live view', async t => {
+  const wire = [];
+  const { id, send, chat, stop, desktop, journal, agent } = await hub(t, undefined, { wire });
+  const heartbeat = body => send('companion/' + id + '/heartbeat', body);
+  const observations = '本次共享重点\n抵达湖心岛\n近30分钟摘要\n沿河找桥\n近2分钟画面\n打开航线图';
+  await heartbeat({ sourceEpoch: 0, observations });
+  await heartbeat({ sourceEpoch: 0 }); // Unchanged snapshots are omitted.
+  assert.equal(wire.length, 0);
+  await chat({ text: question, fromPreset: false, sourceEpoch: 0 });
+  assert.match(JSON.stringify(wire[0]), /抵达湖心岛.*沿河找桥.*打开航线图/);
+  assert.doesNotMatch(JSON.stringify(wire[0]), /input_image/);
+
+  const pause = await heartbeat({ sourceEpoch: 1, titleSensitive: true, observations: '暂停时的线索' });
+  assert.equal(pause.state, 'paused');
+  await chat({ text: '先聊聊', fromPreset: false, sourceEpoch: 1 });
+  await heartbeat({ sourceEpoch: 1, titleSensitive: false });
+  await chat({ text: '看看新画面', imageBase64, fromPreset: false, sourceEpoch: 1 });
+  assert.doesNotMatch(JSON.stringify(wire[1]), /input_image|桌宠共享，仅本轮/);
+  assert.match(JSON.stringify(wire[2]), /input_image/);
+  assert.doesNotMatch(JSON.stringify(wire.slice(1)), /抵达湖心岛|沿河找桥|打开航线图|暂停时的线索/);
+
+  await heartbeat({ sourceEpoch: 1, observations: '到达山顶' });
+  await chat({ text: '后来呢', fromPreset: false, sourceEpoch: 1 });
+  assert.match(JSON.stringify(wire[3]), /到达山顶/);
+  await stop({ remember: false });
+  await desktop('继续聊天');
+  assert.equal(wire.length, 5);
+  assert.doesNotMatch(JSON.stringify([wire[4], journal(), agent.session.snapshotEvents()]),
+    /抵达湖心岛|沿河找桥|打开航线图|暂停时的线索|到达山顶|input_image|桌宠共享，仅本轮/);
+});
+
 // Use DSH's real PI projection, credential resolution and Responses conversion.
 function offlineReply() {
   const message = { type: 'message', id: 'msg_1', role: 'assistant', content: [{ type: 'output_text', text: '备用回答' }] };

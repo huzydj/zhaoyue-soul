@@ -2,7 +2,7 @@
 
 This DSH plugin serves desktop chat, screen sharing, voice and verified room requests over loopback HTTP. Live replies use NDJSON. The [protocol](PROTOCOL.md) describes the endpoints for a separate desktop client. The room Python client lives in [room-station](../room-station/README.md).
 
-The Windows client is available as a separate source package, `zhaoyue-desktop-pet`. See its README and `docs/LIVE2D.md` for the client and user-supplied assets. The [Windows guide](../../docs/WINDOWS-TEST.md#desktop-test) covers isolated checks with a native Windows or WSL2 gateway.
+The separate Windows client, `zhaoyue-desktop-pet`, includes the Crescent Cat avatar. Both the Windows Lite download and a build from source can connect to Soul. Follow the client's `docs/CONNECTION.md` and launch `Zhaoyue.exe` without preview flags. The [Windows guide](../../docs/WINDOWS-TEST.md#desktop-test) covers isolated checks with a native Windows or WSL2 gateway.
 
 ## Enable the bridge
 
@@ -30,6 +30,10 @@ Set `bridge.enabled` to `true` in the private JSON named by `ZHAOYUE_CONFIG`, th
 ## Screen sharing and chat history
 
 [Manual questions](PROTOCOL.md#manual-questions-and-presets) during sharing, including dictation, use the same bound owner session, persona, memory, conversation history and tool checks as ordinary desktop chat. The question and final reply count as one normal exchange even if the user discards the optional screen recap.
+
+Build the Windows client from current source to use the same optional MiniCPM-V 4.7 1B component in Lite and Soul modes. Install and test it once on Windows, then enable it separately in each mode you use. The published `v1.0.0-alpha.2` Windows download offers this component only in Lite mode. Soul requires an authorized [screen sharing model](../../docs/INSTANCE.md#桌宠屏幕共享) to start sharing. Manual questions work without the local component.
+
+During a Soul share the client can send [local observations](companion/EVENTS.md#本地选帧) as text, including highlights, a 30-minute summary and details from the latest two minutes. The bridge uses them as temporary clues for the current view. A privacy pause clears those live clues. Earlier text can still contribute to the optional recap. Manual questions and automatic observations can send selected images to the authorized model. Lite's permissions, chat history and memory stay separate.
 
 In follow mode, manual owner questions can include frames for the matching SIWC model. By default a chat retry gets only text. To allow frames on a retry to one specific image-capable chat API, [authorize that API separately](../../docs/INSTANCE.md#桌宠屏幕共享). Explicit visual routes still extract text separately without tools. The bridge keeps frames and unconfirmed visual notes out of chat history and receipts. Presets and background observations stay separate from owner chat.
 

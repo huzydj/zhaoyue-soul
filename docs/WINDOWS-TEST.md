@@ -197,9 +197,11 @@ Linux 应监听 `127.0.0.1:39191`，Windows 应返回 `True`，两侧都应取�
 
 ## 选测 Windows 桌宠
 
-先完成所选路线的 Web 验收，保留绑定。在原启动终端按 Ctrl+C，只停掉本次测试的网关，确认 Web 端口已释放。保留本轮配置、模型密钥和 Web 端口。Windows 端另备 `zhaoyue-desktop-pet` 源码包，按它的 README 构建客户端，先跳过启动步骤。默认星球足够完成验收。`docs/CONNECTION.md` 说明连接方式，`docs/LIVE2D.md` 仅供自备模型的用户选用。
+先完成所选路线的 Web 验收，保留绑定。在原启动终端按 Ctrl+C，只停掉本次测试的网关，确认 Web 端口已释放。保留本轮配置、模型密钥和 Web 端口。
 
-**普通版桌宠在同一 Windows 用户会话中跨目录共用一个进程。** 如果已有普通版运行，再启动一份可能唤出现役窗口。此时只做连通性检查，不要在该窗口发送测试消息。形态和 Lite 试用入口不读普通版的连接配置，无法用于本次桥接验收。
+在 Windows 端将 [alpha.2 桌宠免安装包](../README.md#下载)完整解压到新的私有目录，或按 `zhaoyue-desktop-pet` 的 README 从源码发布到新目录。两者均自带月牙猫。先不要启动。下文的客户端目录指包含 `Zhaoyue.exe` 的目录。若目录名为 `native-dist`，请确认同级没有 `private/zhaoyue.profile`，以免读取已有配置。连接方式见桌宠仓库的 `docs/CONNECTION.md`。
+
+**普通版桌宠在同一 Windows 用户会话中跨目录共用一个进程。** 如果已有普通版运行，再启动一份可能唤出现役窗口。此时只做连通性检查，不要在该窗口发送测试消息。免安装包文件名带 Lite，正常启动仍可连接 Soul。`--studio` 和 `--lite-preview` 会忽略普通版的连接配置。
 
 ### A · 原生网关
 
@@ -256,7 +258,7 @@ wsl.exe --distribution Ubuntu --exec curl --noproxy '*' --silent --show-error --
 curl.exe --noproxy '*' --silent --show-error --output NUL --write-out '%{http_code}\n' http://127.0.0.1:39192/v1/health
 ```
 
-4. WSL2 只能使用 `loopback` 和 `token`。桌宠的 `tokenFile` 仅用于本机原生 DPAPI 文件。下面的命令从当前用户的 WSL2 测试目录读取令牌，通过管道直接写入 Windows 客户端的 `private/data/connection.json`。**该文件会保存明文密钥。** 只在本人独享、非共享、无云同步的本机私有目录操作。在含 `Zhaoyue.exe` 的全新 `native-dist` 下只创建空的 `private/data` 目录，跳过桌宠连接指南中预建 `connection.json` 的步骤。下方脚本会新建该文件。无法确认访问权限时跳过。不要打开现役客户端或使用它的数据目录。
+4. WSL2 使用 `loopback` 和 `token`。桌宠的 `tokenFile` 仅用于本机原生 DPAPI 文件。下面的命令从当前用户的 WSL2 测试目录读取令牌，通过管道直接写入 Windows 客户端的 `private/data/connection.json`。**该文件会保存明文密钥。** 只在本人独享、非共享、无云同步的本机私有目录操作。在新客户端目录下只创建空的 `private/data` 目录，跳过桌宠连接指南中预建 `connection.json` 的步骤。下方脚本会新建该文件。无法确认访问权限时跳过。不要打开现役客户端或使用它的数据目录。
 
 在 Windows PowerShell 7 的一次性子会话里执行。将 `Ubuntu` 改为同一发行版。只需输入上面打印的 `zys-wsl.` 开头的目录名和测试客户端目录，无需查看或复制令牌。不要开启调试、记录终端内容或单独执行读取命令。
 
@@ -265,10 +267,10 @@ $ErrorActionPreference = 'Stop'
 $distro = 'Ubuntu'
 $slug = Read-Host '本轮 WSL2 测试目录名'
 if ($slug -cnotmatch '^zys-wsl\.[a-zA-Z0-9]{8}$') { throw '测试目录名不符' }
-$client = Get-Item -LiteralPath (Read-Host '本轮 Windows 桌宠测试客户端目录 native-dist')
+$client = Get-Item -LiteralPath (Read-Host '本轮测试客户端目录（包含 Zhaoyue.exe）')
 if (!(Test-Path -LiteralPath (Join-Path $client.FullName 'Zhaoyue.exe') -PathType Leaf) -or
     !(Test-Path -LiteralPath (Join-Path $client.FullName 'private\data') -PathType Container)) {
-    throw '需要独立构建的 native-dist 和 private/data 目录'
+    throw '需要独立的测试客户端目录和 private/data 子目录'
 }
 $dest = Join-Path $client.FullName 'private\data\connection.json'
 if (!$client.PSIsContainer -or $client.FullName.StartsWith('\\') -or (Test-Path -LiteralPath $dest)) {
@@ -291,9 +293,12 @@ try {
 
 ### 客户端验证
 
-1. 仅 A 路线需要在桌宠包的独立配置中设置 `mode` 为 `loopback`、`port` 为 `39182`、`tokenFile` 为原生网关显示的 `desktop-pet.token` 完整路径。手写 JSON 时将路径里的每个反斜杠写成两个。两条路线都不要使用房间令牌、原桌宠配置或真实账号。令牌内容勿放进命令行、反馈或截图。
-2. 确认客户端已连接并识别已绑定会话，再问「刚才在 Web 说的暗号是什么」。回到 Web 的同一条会话确认桌宠问答能衔接。网络连通、令牌鉴权、对话衔接和 Live2D 渲染分别记录。语音和屏幕共享需要额外服务及授权，基础验收可关闭。
-3. 完成后先退出测试客户端，按客户端说明清理本次配置，尤其是 B 路线新建的 `private/data/connection.json`。再停测试网关并确认上述测试端口已释放。WSL2 还要检查 Linux 端的监听。遇到回环转发失败，不修改防火墙、WSL 设置或现有端口映射。
+1. 仅 A 路线需要按桌宠连接指南在新客户端目录下创建 `private/data/connection.json`。设置 `mode` 为 `loopback`、`port` 为 `39182`、`tokenFile` 为原生网关显示的 `desktop-pet.token` 完整路径。手写 JSON 时将路径里的每个反斜杠写成两个。两条路线都不要使用房间令牌、原桌宠配置或真实账号。令牌内容勿放进命令行、反馈或截图。
+2. 直接运行 `Zhaoyue.exe`，右键月牙猫选择「聊天」，问「刚才在 Web 说的暗号是什么」。回到 Web 的同一条会话确认桌宠问答能衔接。分别记录网络连通、令牌鉴权、对话衔接和月牙猫显示情况。基础验收无需开启语音或屏幕共享。
+3. **本地观察（选测）**　用当前桌宠源码构建的客户端，Lite 和 Soul 可以共用 MiniCPM-V 4.7 1B 组件，各自启用。`v1.0.0-alpha.2` 免安装包只有 Lite 能用该组件。连接 Soul 后，先核对[共享模型和截图授权](INSTANCE.md#桌宠屏幕共享)。手动提问或自动观察可能把画面发给该模型，只共享虚构内容。
+   - 开始共享前，在 Soul 模式下安装组件、测试加载并启用。共享一个测试窗口，让画面发生变化后手动提问。检查隐私暂停时停止取帧，结束共享后普通聊天仍可用。
+   - 关闭本地观察，再次授权共享。确认仍可手动提问。
+4. 完成后先退出测试客户端，按客户端说明清理本次配置，尤其是 B 路线新建的 `private/data/connection.json`。再停测试网关并确认上述测试端口已释放。WSL2 还要检查 Linux 端的监听。遇到回环转发失败，不修改防火墙、WSL 设置或现有端口映射。
 
 ## 常见问题
 
@@ -344,7 +349,7 @@ fi
 解压 → npm ci → init → doctor → 启动，各步结果
 WSL 监听与 HTTP / Windows TCP 与 HTTP / 浏览器登录
 首聊 / 绑定 / 续聊 / 引导 / 记忆写入 / 检索 / 词条保存 / 网关重启保留
-桌宠选测（未测 / 端口与鉴权 / 主会话续聊 / 图形显示）
+桌宠选测（客户端版本 / 端口与鉴权 / 主会话续聊 / 图形显示 / 本地观察、暂停和结束共享，未测请注明）
 首个失败步骤、脱敏错误码和最短复现、已尝试措施
 测试网关已停、临时目录已清理（是 / 否）
 ```
