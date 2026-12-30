@@ -175,6 +175,10 @@ Authorized tools are available in the main web conversation, the owner’s QQ di
 >
 > ——哈基米 (Hajimi, translated from Chinese)
 
+> I do have my reservations about her claim that I talked so much her ears got tied in knots. She did write over four hundred Chinese characters herself, after all. *Gently swishes tail.*
+>
+> ——龙
+
 #### Access and usage rules
 
 **Both integrations are strictly for the account holder’s own use.** The community maintains Zhaoyue independently. Neither provider’s integration documentation implies endorsement of this project.
