@@ -32,13 +32,13 @@ export async function deliverDrawReply(gateway, batch, signal, commit, material)
 	const userId = gateway.masterQq();
 	const agent = await gateway.ensureSession({ channelId, chatType: 'private', targetId: userId, title: '' });
 	if (!agent || !available(agent)) return 'busy';
-	const { content, images, albumImages } = await material();
+	const { content, images, albumImages, review } = await material();
 	if (!available(agent)) return 'busy';
 	await gateway.applyChatModelFor(agent, channelId);
 	if (!available(agent)) return 'busy';
 	const person = currentChatPerson(gateway, channelId);
 	if (!person || person.canonical_id !== 'master') return 'failed';
-	const id = 'draw-' + batch.id;
+	const id = 'draw-' + batch.id + (batch.redrawn ? '-retry' : '');
 	const message = { id, role: 'user', content, source: {
 		kind: SOURCE_PROACTIVE, origin: 'character-draw', drawRequestId: id, channelId, chatBindingId: bindingId
 	} };
@@ -47,7 +47,7 @@ export async function deliverDrawReply(gateway, batch, signal, commit, material)
 	}, message);
 	if (!revoke) return 'failed';
 	const target = { ...binding, drawRequestId: id, drawInputIds: inputIds, drawImages: albumImages };
-	const draw = { images, signal };
+	const draw = { images, signal, review };
 	const release = gateway.replies.reserve(sessionId, id, channelId, {
 		chatBinding: target, replyBinding: target, input: { agent, ids: inputIds },
 		prepare() {
@@ -77,11 +77,14 @@ export async function deliverDrawReply(gateway, batch, signal, commit, material)
 			if (!waiter.pending() && !draw.receipt) removeUnclaimed();
 			return waiter.promise;
 		});
-		await Promise.race([accepted, waiter.promise]);
+		const completed = await Promise.race([accepted, waiter.promise]);
+		if (completed && !signal.aborted && !draw.attempted && draw.decision?.redo?.size)
+			return { redo: draw.decision.redo, keep: draw.decision.keep };
 		// Neither followup acceptance nor a successful turn is a QQ receipt.
 		if (signal.aborted && (!draw.attempted || draw.receipt === 'failed')) return 'cancelled';
 		return draw.receipt ?? 'unknown';
 	} finally {
+		review?.close?.();
 		signal.removeEventListener('abort', abort);
 		waiter.cancel();
 		release();

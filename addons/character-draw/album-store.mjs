@@ -1,6 +1,7 @@
 // Private notes supplement the existing draw history. Failure here must never
 // retry a paid generation or turn a confirmed delivery into an unknown one.
-import { appendFileSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { appendFileSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
 export const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -78,9 +79,17 @@ export function albumFields(event) {
 
 export function recordAlbumEvent(paths, event) {
 	try {
-		if (!generatedName(paths, event.relPath)) return false;
+		const name = generatedName(paths, event.relPath);
+		// A late receipt must not recreate the record after its photo was deleted.
+		if (!name || !regular(join(paths.generatedDir, name))) return false;
 		const row = { relPath: event.relPath, ts: cleanText(event.ts, 40), ...albumFields(event) };
 		if (/^[0-9a-f]{64}$/.test(event.sha256)) row.sha256 = event.sha256;
+		// Private linkage only. Neither field belongs in albumFields() or panel JSON.
+		if (typeof event.drawRequestId === 'string' && /^draw-[a-zA-Z0-9_.:-]{1,75}$/.test(event.drawRequestId)) {
+			row.drawRequestId = event.drawRequestId;
+			if (typeof event.sessionId === 'string' && /^[^\x00-\x1f\x7f]{1,180}$/.test(event.sessionId))
+				row.sessionId = event.sessionId;
+		}
 		ensureLocalDir(albumDir(paths));
 		const file = notesFile(paths);
 		const stat = lstatSync(file, { throwIfNoEntry: false });
@@ -101,6 +110,17 @@ export function regular(file) {
 	const stat = lstatSync(file, { throwIfNoEntry: false });
 	if (stat && (!stat.isFile() || stat.nlink !== 1 || realpathSync(file) !== resolve(file))) throw new Error('相册文件无效');
 	return stat;
+}
+
+export function replace(file, content) {
+	const tmp = file + '.' + randomBytes(8).toString('hex') + '.tmp';
+	try {
+		writeFileSync(tmp, content, { flag: 'wx', mode: 0o600, flush: true });
+		renameSync(tmp, file);
+	} catch (error) {
+		if (error.code !== 'EEXIST') try { unlinkSync(tmp); } catch { /* best effort */ }
+		throw error;
+	}
 }
 
 export function readSettings(paths) {

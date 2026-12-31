@@ -301,6 +301,7 @@ window.__ModuleLoader__.load({
 				changeDraft({ sampling: change(draft.sampling, key, value) }), "sampling");
 			return h(react.Fragment, null,
 				Group({ title: "全局策略" },
+					controls.toggle("autoRedraw", "QQ 验图自动返工", "由主聊模型逐张验收后决定是否保存和发送。允许时仅重画不合格项，每张最多一次，仍按当前服务和备用设置计费。关闭后不合格的图直接舍弃。", true),
 					controls.select("enginePolicy", "引擎选择", policies, "严格模式下，主模型不能改选引擎。备用服务独立生效，如只用主服务，请同时关闭对应档位和场景的备用服务。")),
 				Group({ title: "按档位选择服务", aside: h(Seg, { label: "绘图档位", value: mode, onChange: setMode,
 					options: Object.entries(modes).map(([value, label]) => ({ value, label })) }) },

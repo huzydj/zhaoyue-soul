@@ -349,3 +349,14 @@ test('主模型创作指引、全局策略与场景覆盖分别保存，场景�
 	await p.click('保存设置');
 	assert.deepEqual(p.events.at(-1).body.config.scenes, { daily: {}, comic: { enginePolicy: 'auto' } });
 });
+
+test('QQ 验图默认允许一次返工，关闭后持久化为布尔值', async () => {
+	const p = await mount();
+	p.tab('routes');
+	const name = 'QQ 验图自动返工';
+	assert.equal(p.label(name).checked, true);
+	p.label(name).onChange(false);
+	assert.equal(p.label(name).checked, false);
+	await p.click('保存设置');
+	assert.equal(p.events.at(-1).body.config.autoRedraw, false);
+});

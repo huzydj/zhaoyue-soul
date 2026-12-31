@@ -78,6 +78,7 @@ const VALID_MODERATIONS = new Set(['auto', 'low']);
 const MAX_EXTRA_REFS = 6;
 
 export const DEFAULT_CONFIG = {
+	autoRedraw: true,
 	characterName: 'Companion',
 	refImage: '',
 	fallbackRefImage: '',
@@ -144,6 +145,7 @@ export function loadConfig(paths = resolvePaths(), inlineOverrides = {}, raw = r
 	const safePrefix = String(merged.outputPrefix || DEFAULT_CONFIG.outputPrefix).replace(/[^a-zA-Z0-9_-]/g, '') || 'character';
 	return {
 		creativeGuide,
+		autoRedraw: merged.autoRedraw === undefined ? DEFAULT_CONFIG.autoRedraw : merged.autoRedraw === true,
 		promptMode: merged.promptMode ?? DEFAULT_CONFIG.promptMode,
 		enginePolicy: merged.enginePolicy ?? DEFAULT_CONFIG.enginePolicy,
 		characterFeatures: String(merged.characterFeatures || '').trim(),
@@ -713,6 +715,7 @@ export async function generateImage({
 	extraRefs = [],
 	dryRun = false,
 	onStickerSheet,
+	deferPublication = false,
 	onTiming,
 	signal,
 	authorized = () => true,
@@ -912,32 +915,46 @@ export async function generateImage({
 		throw new Error('图片后处理失败，已停止，未重复提交绘图。', { cause });
 	}
 	checkTurn();
-	mkdirSync(paths.generatedDir, { recursive: true });
 	const filename = `${cfg.outputPrefix}-${plan.mode}-${t.compactDate}-${t.compactTime}-${randomBytes(6).toString('hex')}${ext}`;
 	const absPath = join(paths.generatedDir, filename);
-	publishImage(absPath, success.buffer);
 	const sha256 = createHash('sha256').update(success.buffer).digest('hex');
-
-	// The original sheet is recoverable even if the turn ends during cropping.
-	// Commit its history only once the last asynchronous step is authorized.
-	if (selected === 'sticker' && onStickerSheet && cfg.postprocess.saveStickers) {
-		await onStickerSheet(success.buffer);
-		checkTurn();
-	}
 	const relPath = relative(paths.workspace, absPath).replace(/\\/g, '/');
 	const shortTags = drawingTags({ category: scenes[selected]?.label || '日常插画', outfit_style: outfit }, tags);
-	recordAlbumEvent(paths, { ts: t.iso, relPath, sha256, mode: plan.mode, scene: selected, aspect: safeAspect,
-		engine: success.engine, model: success.model, tags: shortTags, prompt: cleanPrompt, outfit, text, creation: success.creation });
-	let historySaved;
-	if (plan.mode !== 'morning') {
-		historySaved = appendHistory(paths, {
-			ts: t.iso, date: t.date.slice(5), status: 'generated', relPath, scene: selected, aspect: safeAspect,
+	// Deferred originals are private to the in-flight job. Even the album's
+	// unindexed file scan must never discover a rejected image.
+	let published = false;
+	async function publish({ drawRequestId, sessionId, active = () => true } = {}) {
+		checkTurn();
+		if (published || !active()) throw new Error('验图已失效');
+		published = true;
+		function saveOriginal() {
+			mkdirSync(paths.generatedDir, { recursive: true });
+			publishImage(absPath, success.buffer);
+		}
+		// Synchronous tools keep their original recovery semantics. Deferred
+		// jobs must still be live after any asynchronous sticker processing.
+		if (!deferPublication) saveOriginal();
+		if (selected === 'sticker' && onStickerSheet && cfg.postprocess.saveStickers) {
+			await onStickerSheet(success.buffer, active);
+			checkTurn();
+			if (!active()) throw new Error('验图已失效');
+		}
+		if (deferPublication) saveOriginal();
+		const archived = recordAlbumEvent(paths, { ts: t.iso, relPath, sha256, mode: plan.mode, scene: selected, aspect: safeAspect,
+			engine: success.engine, model: success.model, tags: shortTags, prompt: cleanPrompt, outfit, text, creation: success.creation,
+			drawRequestId, sessionId });
+		if (deferPublication && !archived) {
+			unlinkSync(absPath);
+			throw new Error('验收图未能保存相册记录');
+		}
+		if (plan.mode !== 'morning') return appendHistory(paths, {
+			ts: t.iso, date: t.date.slice(5), status: 'generated', relPath, sha256, scene: selected, aspect: safeAspect,
 			engine: success.engine, model: success.model, quality: success.quality, tags: shortTags,
 		});
 	}
 	return {
-		absPath, sha256, historySaved, scene: selected, tags: shortTags,
-		relPath,
+		absPath, sha256, scene: selected, tags: shortTags, relPath,
+		...(deferPublication ? { publish, bytes: success.buffer } : { historySaved: await publish() }),
 		mode: plan.mode,
 		aspect: safeAspect,
 		engine: success.engine,

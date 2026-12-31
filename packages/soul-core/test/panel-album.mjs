@@ -14,7 +14,7 @@ const page = {
 
 // Exercise the same lazy-loaded chunk contract as the panel, without browser
 // dependencies. Effects run after each render, with isolated state per component.
-function view(reply) {
+function view(reply, confirm = () => assert.fail('unplanned confirmation')) {
 	const calls = [], hooks = new Map(), effects = [], jumps = [];
 	let active, slot, pane;
 	const h = (type, props, ...children) => ({ type, props: { ...props, children } });
@@ -43,6 +43,7 @@ function view(reply) {
 		return reply(method, path, body);
 	};
 	const ui = { h, Empty: text => h('p', null, text), Muted: text => h('span', null, text),
+		useConfirm: () => [confirm, null], localTime: ms => new Date(ms).toISOString(),
 		Button: (props, ...children) => h('button', props, ...children) };
 	const props = { api, apiBase: '/proxy/api/plugins/fish-soul', ui, jump: key => jumps.push(key) };
 	const nodes = [];
@@ -204,4 +205,124 @@ test('detail shows actual creation data, keeps zero values, edits and clears sco
 	await v.refresh();
 	assert.equal(v.calls.at(-1).body.text, '');
 	assert.equal(v.by('textarea')[0].value, '');
+});
+
+test('album deletion requires explicit confirmation, defaults to keeping chat and clears all cached views', async () => {
+	let deleted = false;
+	const v = view((method, path) => {
+		if (path === '/album/list') return deleted ? { ...page, items: [], total: 0, next: null } : page;
+		if (path.startsWith('/album/photo?')) return { ok: true, item: photo, revision: 'a'.repeat(64) };
+		if (path === '/album/delete') { deleted = true; return { ok: true }; }
+		assert.fail(path);
+	});
+	await v.refresh();
+	await v.refresh();
+	v.button('查看 插画 · 2026-01-02').onClick();
+	await v.refresh();
+	await v.refresh();
+	v.button('删除照片').onClick();
+	await v.refresh();
+	assert.match(v.text(), /不可撤销/);
+	assert.match(v.text(), /QQ.*备份/);
+	assert.equal(v.by('input').find(el => el.type === 'checkbox').checked, false);
+	v.button('取消删除').onClick();
+	await v.refresh();
+	assert.equal(v.button('确认永久删除'), undefined);
+	assert.equal(v.calls.some(c => c.method === 'POST'), false);
+	v.button('删除照片').onClick();
+	await v.refresh();
+	await v.button('确认永久删除').onClick();
+	await v.refresh();
+	assert.deepEqual(v.calls.find(c => c.method === 'POST'), { method: 'POST', path: '/album/delete',
+		body: { id: photo.id, revision: 'a'.repeat(64), scope: 'album', confirm: true } });
+	assert.equal(v.calls.at(-1).path, '/album/list');
+	assert.equal(v.by('dialog').length, 0);
+	assert.equal(v.by('img').length, 0);
+	assert.match(v.text(), /已删除.*保留.*会话/);
+});
+
+test('conversation cleanup is opt-in per photo, errors leave the photo and unmatched history is reported', async () => {
+	let count = 0;
+	const v = view((method, path) => {
+		if (path === '/album/list') return { ...page, items: count === 2 ? [photo] : [photo, another] };
+		if (path.startsWith('/album/photo?')) return { ok: true,
+			item: path.endsWith(photo.id) ? photo : another, revision: 'b'.repeat(64) };
+		if (path === '/album/delete') return ++count === 1 ? { ok: false, error: '正在回传中' } : { ok: true, linked: false };
+		assert.fail(path);
+	});
+	await v.refresh();
+	await v.refresh();
+	v.button('查看 插画 · 2026-01-02').onClick();
+	await v.refresh();
+	await v.refresh();
+	v.button('删除照片').onClick();
+	await v.refresh();
+	const checkbox = () => v.by('input').find(el => el.type === 'checkbox');
+	checkbox().onChange({ target: { checked: true } });
+	await v.refresh();
+	assert.match(v.text(), /未找到.*关联/);
+	assert.match(v.text(), /同一次回传.*预览.*配文.*同批其他.*原图/);
+	v.button('下一张').onClick();
+	await v.refresh();
+	await v.refresh();
+	assert.equal(v.button('确认永久删除'), undefined);
+	v.button('删除照片').onClick();
+	await v.refresh();
+	assert.equal(checkbox().checked, false);
+	checkbox().onChange({ target: { checked: true } });
+	await v.refresh();
+	await v.button('确认永久删除').onClick();
+	await v.refresh();
+	assert.equal(v.calls.at(-1).body.scope, 'all');
+	assert.equal(v.calls.at(-1).body.id, another.id);
+	assert.equal(v.by('dialog').length, 1);
+	assert.match(v.text(), /正在回传中/);
+	await v.button('确认永久删除').onClick();
+	await v.refresh();
+	assert.equal(v.by('dialog').length, 0);
+	assert.match(v.text(), /未找到.*本机会话关联/);
+	assert.equal(v.by('img').length, 1);
+	assert.doesNotMatch(v.text(), /正在回传中/);
+});
+
+test('reply management is lazy even in an empty album, confirms a specific reply and reports retained previews', async () => {
+	const record = { caption: '冬日', at: Date.UTC(2026, 0, 2), count: 3, id: 'a'.repeat(64) };
+	let allow = false, deleted = false;
+	const v = view((method, path) => {
+		if (path === '/album/list') return { ...page, items: [], total: 0 };
+		if (path === '/album/replies') return { ok: true, items: deleted ? [] : [record] };
+		if (path === '/album/replies/delete') {
+			deleted = true;
+			return { ok: true, linked: true, messages: 1, previews: 2, retained: 1 };
+		}
+		assert.fail(path);
+	}, async opts => {
+		assert.equal(opts.danger, true);
+		assert.match(opts.description, /2026-01-02.*3 张/);
+		assert.match(opts.description, /相册.*保留|保留.*相册/);
+		assert.match(opts.description, /QQ.*备份/);
+		return allow;
+	});
+	await v.refresh();
+	await v.refresh();
+	assert.equal(v.calls.length, 1);
+	const opened = open => v.by('details').find(d => d.onToggle).onToggle({ currentTarget: { open } });
+	opened(true);
+	await v.refresh();
+	await v.refresh();
+	assert.match(v.text(), /冬日/);
+	assert.doesNotMatch(v.text(), /a{64}/);
+	assert.equal(v.calls.at(-1).path, '/album/replies');
+	await v.button('删除回传').onClick();
+	await v.refresh();
+	assert.equal(deleted, false);
+	allow = true;
+	await v.button('删除回传').onClick();
+	await v.refresh();
+	await v.refresh();
+	assert.deepEqual(v.calls.find(c => c.method === 'POST'),
+		{ method: 'POST', path: '/album/replies/delete', body: { id: record.id, confirm: true } });
+	assert.match(v.text(), /清理 1 条关联消息和 2 张预览.*1 张预览.*保留.*刷新/);
+	assert.doesNotMatch(v.text(), /冬日/);
+	assert.equal(v.button('删除回传'), undefined);
 });

@@ -197,17 +197,66 @@ test('预览缩放与 QQ 原件分离，略过替换、缺失、路径越界及�
 	const items = [{ result: good }, { result: { ...good, sha256: 'changed' } },
 		{ result: { ...good, relPath: 'external.png' } }, { interrupted: true }, { failed: true },
 		{ result: { ...good, relPath: '_generated/missing.png' } }];
-	const saved = [];
-	const attachments = { saveImage: v => { saved.push(v); return { id: 'preview' }; } };
-	const { content, images, albumImages } = await prepareDrawResults({ items }, paths, attachments, new AbortController().signal);
-	assert.deepEqual(images, [data]);
-	assert.deepEqual(albumImages, [{ relPath: good.relPath, sha256 }]);
-	assert.equal(saved.length, 1);
-	assert.equal(saved[0].mediaType, 'image/webp');
-	assert.equal((await sharp(saved[0].data).metadata()).width, 1280);
-	assert.equal(content[2].attachment.id, 'preview');
-	assert.match(content[5].text, /第 4 张因服务重启中断/);
-	assert.match(content[6].text, /第 5 张生成失败/);
+	const { content, images, albumImages, review } = await prepareDrawResults({ items, binding }, paths, new AbortController().signal);
+	assert.deepEqual(images, []);
+	assert.deepEqual(albumImages, []);
+	const { previews } = review;
+	assert.equal(previews.filter(p => p.data).length, 1);
+	assert.equal((await sharp(previews[0].data).metadata()).width, 1280);
+	assert.equal(content.length, 1);
+	assert.match(previews[3].text, /第 4 张因服务重启中断/);
+	assert.match(previews[4].text, /第 5 张生成失败/);
 	assert.doesNotMatch(JSON.stringify(content), /\.png|changed/);
-	await assert.rejects(prepareDrawResults({ items }, paths, attachments, AbortSignal.abort()), { name: 'AbortError' });
+	const decision = review.decide('{"decisions":[{"n":1,"action":"save"}],"caption":"看这张"}');
+	assert.deepEqual(await review.release(decision, 'draw-123456789abc', () => true), {
+		images: [data], albumImages: [{ relPath: good.relPath, sha256 }],
+	});
+	await assert.rejects(prepareDrawResults({ items }, paths, AbortSignal.abort()), { name: 'AbortError' });
+});
+
+test('删除按文件与内容匹配，拒绝在途文件，重启不恢复，保留同批的其他图', async t => {
+	const receipt = Promise.withResolvers();
+	const f = setup(t, { deliver: (_batch, _signal, commit) => { commit(); return receipt.promise; } });
+	const a = { relPath: '_generated/a.png', sha256: 'a'.repeat(64) };
+	const b = { relPath: '_generated/b.png', sha256: 'b'.repeat(64) };
+	f.submit(1, 'one', () => a);
+	f.submit(1, 'two', () => b);
+	f.finish(1);
+	await wait(t, () => assert.equal(f.rows()[0].status, 'returning'));
+	assert.throws(() => f.q.forgetPhoto(a.relPath, a.sha256), { status:409 });
+	receipt.resolve('sent');
+	await wait(t, () => assert.equal(f.rows()[0].status, 'sent'));
+	assert.deepEqual(f.q.forgetPhoto(a.relPath, b.sha256), []);
+	const match = [{ id:f.rows()[0].id, sessionId: binding.sessionId, index: 0, count:2 }];
+	assert.deepEqual(f.q.forgetPhoto(a.relPath, a.sha256, {checkOnly:true}), match);
+	assert.deepEqual(f.rows()[0].items[0].result, a);
+	assert.deepEqual(f.q.forgetPhoto(a.relPath, a.sha256), match);
+	f.q.close();
+	assert.deepEqual(f.open().forgetPhoto(a.relPath,a.sha256), []);
+	assert.deepEqual(f.rows()[0].items.map(i => i.result), [undefined, b]);
+});
+
+test('待审成图与生成指令不写队列，重启只报告中断，不重画或复活废稿', async t => {
+	let purchases = 0;
+	const f = setup(t, { deliver: () => 'busy' });
+	f.submit(1, 'secret-call', () => {
+		purchases++;
+		return { bytes: Buffer.from('sensitive'), brief: 'private prompt', publish: assert.fail, canRedo:true };
+	});
+	f.finish(1);
+	await wait(t, () => assert.equal(f.rows()[0].status, 'ready'));
+	assert.deepEqual(f.rows()[0].items[0].result, { awaitingReview: true });
+	assert.doesNotMatch(readFileSync(f.file,'utf8'), /secret-call|private prompt|sensitive|Buffer/);
+	f.q.close();
+	let restored;
+	f.options.deliver = (b, signal, commit, candidates) => {
+		restored = { item:b.items[0], drafts:candidates };
+		return commit() && 'sent';
+	};
+	f.open();
+	await wait(t, () => assert.equal(f.rows()[0].status, 'sent'));
+	assert.ok(restored.item.interrupted);
+	assert.equal(restored.item.result, undefined);
+	assert.equal(restored.drafts, undefined);
+	assert.equal(purchases, 1);
 });

@@ -136,6 +136,7 @@ export function createGatewaySoul({ db, clock, worker, getConfig, gateway, perso
 		journalOut(channelId, text, meta) {
 			const person = currentChatPerson(gateway, channelId);
 			journal.add(channelId, { who: persona.name, self: true, text, proactive: meta?.proactive === true,
+				...(meta?.sourceId && { sourceId: meta.sourceId }),
 				...(person && { ownerId: ownerOf(person) }) });
 		},
 		/** 入站消息认人：每条消息自增一次 interaction_count，并打断这个人的 Dream。 */

@@ -18,7 +18,7 @@ const routeFields = ['engine', 'fallback', 'quality', 'complexity', 'resolution'
 const sceneFields = [...routeFields, 'aspect', 'style', 'enginePolicy'];
 const guideFields = ['aesthetic', 'outfit', 'composition', 'avoid'];
 const policies = ['panel', 'auto'];
-const rootFields = [...textFields, 'timeoutMs', 'moderation', 'enginePolicy', 'promptMode'];
+const rootFields = [...textFields, 'autoRedraw', 'timeoutMs', 'moderation', 'enginePolicy', 'promptMode'];
 const editable = [...rootFields, ...modes, 'creativeGuide', 'scenes', 'engines', 'providers', 'sampling', 'postprocess'];
 const providerFields = ['type', 'url', 'auth', 'model', 'useReferences', 'downloadAuth', 'body', 'resultType', 'resultPath',
 	'workflow', 'bindings', 'outputNode', 'pollMs'];
@@ -120,6 +120,7 @@ function changes({ raw, state }, input) {
 	};
 	for (const key of textFields) if (Object.hasOwn(input, key)) text(input[key], key === 'characterName' ? 128 : 8192);
 	if (input.defaultScene) requireValue(Object.hasOwn(scenes, input.defaultScene), '未知默认场景。');
+	if (Object.hasOwn(input, 'autoRedraw')) requireValue(typeof input.autoRedraw === 'boolean', '自动返工开关无效。');
 	if (Object.hasOwn(input, 'timeoutMs')) requireValue(Number.isInteger(input.timeoutMs) && input.timeoutMs >= 15000 &&
 		input.timeoutMs <= 1800000, '超时范围为 15–1800 秒。');
 	if (Object.hasOwn(input, 'moderation')) oneOf(input.moderation, ['low', 'auto']);

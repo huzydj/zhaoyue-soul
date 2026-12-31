@@ -83,6 +83,7 @@ function panel(fetch, confirm = assert.fail) {
 			runInNewContext(source, { window: { __ModuleLoader__: { load: ({ factory }) => { mod = factory(() => react); } } } });
 			const home = render(chunk.props.pick(mod), { ...this.chunkProps(), data }, []);
 			const body = render(home.type, home.props, []);
+			if (!name) return [...tree(body)];
 			const part = [...tree(body)].find(n => n.type?.name === name);
 			return [...tree(render(part.type, part.props, values))];
 		},
@@ -359,18 +360,35 @@ test('绘图和相册按需载入，未保存的绘图配置可取消离开', ()
 	assert.equal(p.element('ChunkTab').props.pick({ AlbumPane: 'photos' }), 'photos');
 });
 
-test('主人会话压缩沿用主脑，保留三个数值设置并移除旧模型档位与失败开关', () => {
+test('概览主聊配置按自定义上限展示调整后的两档空闲时间和强制线', () => {
+	const p = panel();
+	p.search('工具声明数')[0].onClick();
+	const nodes = p.overviewPart({ at:Date.now(), host:{}, models:{ contextLimit:100000,
+		idleThreshold:64000, idleDelayMs:900000, pressureThreshold:72000, pressureDelayMs:10000,
+		emergencyPercent:80, emergencyThreshold:80000, retainTokens:16000 } });
+	const text = nodes.flatMap(n => n.props.children).filter(x => typeof x === 'string').join('');
+	assert.match(text, /100,000 上限估算.*64,000 \/ 900 秒.*72,000 \/ 10 秒.*80%.*80,000.*16,000/);
+});
+
+test('主人会话压缩沿用主脑，展示两档空闲时间和强制线，不恢复旧模型档位与失败开关', () => {
 	const p = panel();
 	assert.equal(p.search('M4摘要思考档位').length, 0);
 	assert.equal(p.search('失败时尝试主聊模型').length, 0);
 	p.search('紧急压缩')[0].onClick();
 	assert.equal(p.element('ChunkTab').props.destination.section, 'summary');
-	const nodes = p.conversation({ idleThreshold:24000, retainTokens:6000, summaryTokens:4096 });
+	const nodes = p.conversation({ contextLimit:100000, idleDelayMs:900000, idleThreshold:64000,
+		pressureDelayMs:10000, pressureThreshold:128000, emergencyPercent:80, reasoningChars:0,
+		retainTokens:6000, summaryTokens:4096 }, {
+		limits:{size:100000,idleThreshold:64000,pressureThreshold:72000,threshold:80000}
+	});
 	const text = nodes.flatMap(n => n.props.children).filter(x => typeof x === 'string').join('');
 	assert.match(text, /ChatGPT 订阅.*思考档位.*空闲压缩延后.*紧急压缩.*备用 API/);
 	assert.match(text, /Neon.*自行管理上下文.*手动 \/compact.*备用 API.*常规 API.*主聊/);
 	assert.doesNotMatch(text, /M4 摘要|失败时尝试主聊模型/);
-	for (const [label, value] of [['空闲压缩阈值',24000],['保留近期原文',6000],['API 摘要输出上限',4096]]) {
+	assert.match(text, /100000.*常规 64000.*高压 72000.*发前强制 80000/);
+	for (const [label, value] of [['主会话上下文上限',100000],['常规空闲等待',900],['空闲压缩阈值',64000],
+		['高压空闲等待',10],['高压压缩阈值',128000],['发前强制压缩比例',80],['可读推理文本提前压缩',0],
+		['保留近期原文',6000],['API 摘要输出上限',4096]]) {
 		assert.equal(nodes.find(n => n.props['aria-label'] === label)?.props.value, value, label);
 	}
 });

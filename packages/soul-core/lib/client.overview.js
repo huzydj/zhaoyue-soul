@@ -430,7 +430,10 @@ window.__ModuleLoader__.load({
 					Row({ title: "主会话 API", hint: brain?.route === "api" ? "直接使用常规 API" : "按主聊配置作为最终回退" }, Muted(label(m.api))),
 					Row({ title: "主聊输入", hint: [m.focusedOwnerHistory && "按话题回忆", m.compactToolPrompts && "精简工具说明", m.compactHistoryHints && "精简历史提示"].filter(Boolean).join(" · ") || "未启用精简选项" }, link("调整输入", () => jump("conversation", "history"))),
 					Row({ title: "主人会话压缩", hint: brain?.route === "acp" ? (brain.acpModel || "Neon") + " 自行管理上下文，手动 /compact 使用备用 API" :
-						`摘要跟随主聊 · 空闲阈值 ${num(m.idleThreshold)} · 保留原文 ${num(m.retainTokens)} Token` }, link("调整压缩", () => jump("conversation", "summary")))),
+						"摘要跟随主聊 · " + (m.contextLimit ? `按 ${num(m.contextLimit)} 上限估算` : "跟随模型窗口") +
+						` · 常规 ${num(m.idleThreshold)} / ${num(m.idleDelayMs / 1000)} 秒 · 高压 ${num(m.pressureThreshold)} / ${num(m.pressureDelayMs / 1000)} 秒` +
+						` · 发前强制 ${num(m.emergencyPercent)}%` + (m.emergencyThreshold ? `（约 ${num(m.emergencyThreshold)}）` : "") +
+						` · 保留原文 ${num(m.retainTokens)} token` }, link("调整压缩", () => jump("conversation", "summary")))),
 				h("p", { className: "fs-caption" }, "当前配置可能与统计期间的实际调用不同。", link("用量与价格", () => jump("usage"))));
 		}
 		function RoomPanel({ data, jump, ui }) {

@@ -181,7 +181,7 @@ export class FishSubscription {
 			confirmedResponses: (options, context, observe) => options.purpose === 'desktop-companion'
 				? undefined : confirmedResponses(ctx.sessions, options, context, observe),
 			image: async (block, signal) => {
-				const inline = resolveCompanionImage(block.attachment);
+				const inline = resolveCompanionImage(block.attachment, true);
 				if (inline) return inline;
 				const image = await ctx.attachments.readImage(block.attachment, signal);
 				return 'data:' + image.ref.mediaType + ';base64,' + Buffer.from(image.data).toString('base64');

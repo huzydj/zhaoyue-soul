@@ -314,18 +314,20 @@ test('不采信用户仿写、缺失或重复的事件、来源或快照不一�
 
 test('提前压缩按可移出的思考字符计算，整轮保留，近期重思考不重复触发',()=>{
   const s=log();
+  const prefs={...defaults,reasoningChars:24000,idleThreshold:32000,summaryTokens:4096};
   const measure=totalTokens=>({nodes:s.surface.nodes.map(seq=>({seq,tokens:2000})),totalTokens});
   const add=n=>s.add(n,question('q'+n,'只改了人名'),assistant(n));
   for(let n=1;n<=5;n++) add(n);
-  assert.equal(idlePlan(s,measure(30000),defaults),null);
-  assert.equal(idlePlan(s,measure(32000),defaults),12000);
+  assert.equal(idlePlan(s,measure(30000),prefs),null);
+  assert.equal(idlePlan(s,measure(32000),prefs),12000);
   add(6);
-  assert.equal(idlePlan(s,measure(30000),defaults),12000);
-  assert.equal(idlePlan(s,measure(30000),{...defaults,reasoningChars:0}),null);
-  assert.equal(idlePlan(s,measure(30000),{...defaults,retainTokens:15000}),null);
-  assert.equal(idlePlan(s,measure(32000),{...defaults,retainTokens:15000}),16000);
+  assert.equal(idlePlan(s,measure(30000),defaults),null, 'no reasoning trigger by default');
+  assert.equal(idlePlan(s,measure(30000),prefs),12000);
+  assert.equal(idlePlan(s,measure(30000),{...prefs,reasoningChars:0}),null);
+  assert.equal(idlePlan(s,measure(30000),{...prefs,retainTokens:15000}),null);
+  assert.equal(idlePlan(s,measure(32000),{...prefs,retainTokens:15000}),16000);
   s.add(7,question('q7','先看一眼'),assistant(7),question('7b','等等'),assistant('7b'));
-  assert.equal(idlePlan(s,measure(32000),defaults),16000);
+  assert.equal(idlePlan(s,measure(32000),prefs),16000);
 });
 
 test('Sol 按话题回忆留六个完整轮次，工具续步不多算，太短的旧段不重复压缩',()=>{
@@ -441,5 +443,7 @@ test('QQ 逐段回执仍属于原回答轮次，连续被打断也能按完整�
     nodes.push({seq,tokens:2000},{seq:seq+2,tokens:2000});
   }
   const session = {eventAt:i=>events[i],surface:{nodes:nodes.map(n=>n.seq)}};
-  assert.deepEqual(idleWindow(session, {totalTokens:34000,nodes}, defaults), {through:5,retained:12000});
+  assert.equal(idleWindow(session, {totalTokens:65000,nodes}, defaults), null, 'the removable messages are shorter than the summary allowance');
+  assert.equal(idleWindow(session, {totalTokens:65000,nodes}, {...defaults,summaryTokens:7900}), null, 'a 100-token gain is too small');
+  assert.deepEqual(idleWindow(session, {totalTokens:65000,nodes}, {...defaults,summaryTokens:4096}), {through:5,retained:12000});
 });

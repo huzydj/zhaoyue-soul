@@ -925,3 +925,32 @@ test('简写建议、服设偏好和相册反馈只给主模型，画面仅保�
 	assert.match(sticker.fullPrompt, /bottom right: 闹 — "哼".*Simplified Chinese/s);
 	assert.doesNotMatch(sticker.fullPrompt, /unified|建议/);
 });
+
+test('后台验收前不进相册、画史或表情库，授权失效不得发布，通过后只归档一次', async t => {
+	const { paths, draw } = sceneFixture(t);
+	let saves = 0;
+	const sticker = () => { saves++; };
+	const pending = await draw({ deferPublication:true, scene:'sticker', onStickerSheet: sticker });
+	const notes = join(paths.dshHome, 'fish-soul', 'private-album', 'events.jsonl');
+	await assert.rejects(pending.publish({ active: () => false }), /失效/);
+	assert.ok([pending.absPath, notes, paths.historyPath].every(file => !existsSync(file)));
+	assert.equal(saves, 0);
+	const controller = new AbortController();
+	const cancelled = await draw({ deferPublication:true, signal:controller.signal });
+	controller.abort();
+	await assert.rejects(cancelled.publish(), { name:'AbortError' });
+	assert.equal(existsSync(cancelled.absPath), false);
+	let authorized = true;
+	const interrupted = await draw({ deferPublication:true, scene:'sticker', onStickerSheet: () => { authorized = false; } });
+	await assert.rejects(interrupted.publish({ active: () => authorized }), /失效/);
+	assert.ok([interrupted.absPath, notes, paths.historyPath].every(file => !existsSync(file)));
+	assert.ok(await pending.publish({ drawRequestId:'draw-0123456789ab', sessionId:'example' }));
+	assert.equal(saves, 1);
+	assert.deepEqual(readFileSync(pending.absPath), pending.bytes);
+	assert.equal(readHistory(paths.historyPath).length, 1);
+	const event = JSON.parse(readFileSync(notes,'utf8'));
+	assert.equal(event.sha256, pending.sha256);
+	assert.deepEqual([event.drawRequestId, event.sessionId], ['draw-0123456789ab', 'example']);
+	await assert.rejects(pending.publish());
+	assert.equal(saves, 1);
+});

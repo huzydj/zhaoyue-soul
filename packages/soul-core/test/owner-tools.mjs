@@ -2,7 +2,7 @@
 // prompt, native guard and dispatch paths on a single simulated DSH agent.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -449,7 +449,7 @@ test('绘图引用复用当前轮次身份，只接受对应的 Web 或 QQ 消�
 	}
 });
 
-async function drawFixture(t, onRead) {
+async function drawFixture(t, onRead, drawConfig = {}) {
 	const f = await fixture(t);
 	const { root } = f.host;
 	const { loadSharp } = await import('../lib/imageconv.js');
@@ -464,7 +464,7 @@ async function drawFixture(t, onRead) {
 	});
 	root.provide('fishSoulGateway', f.gateway);
 	await root.plugin(await import('../../../addons/character-draw/index.mjs'), {
-		drawConfig: { chat: { fallback:'none' } },
+		drawConfig: { chat: { fallback:'none' }, ...drawConfig },
 		deps: {
 			readAttachment: async ref => {
 				reads.push(ref.attachmentId);
@@ -479,9 +479,9 @@ async function drawFixture(t, onRead) {
 		},
 	});
 	const tool = root.tools.get('character_draw');
-	const draw = async (mode = 'chat') => {
+	const draw = async (mode = 'chat', fields = {}) => {
 		// Exercise the synchronous inspection path, including a manual QQ morning image.
-		const exec = f.call(tool.name, { action:'draw', mode, prompt:'合成图', include_user_images:true });
+		const exec = f.call(tool.name, { action:'draw', mode, prompt:'合成图', include_user_images:true, ...fields });
 		assert.equal(f.guard(exec), undefined);
 		const result = await f.dispatch(exec, () => tool.execute(exec.arguments, exec));
 		f.event('tool/result', { message: { toolCallId: exec.callId } });
@@ -530,8 +530,8 @@ for (const channel of ['dsh','qq-private']) {
 	});
 }
 
-async function backgroundDrawFixture(t) {
-	const f = await drawFixture(t);
+async function backgroundDrawFixture(t, drawConfig) {
+	const f = await drawFixture(t, undefined, drawConfig);
 	const { agent, gateway } = f;
 	const sent = [];
 	delete gateway.onSessionEvent; // Exercise the gateway's real admission and receipt handlers.
@@ -560,6 +560,45 @@ async function backgroundDrawFixture(t) {
 	return { ...f, sent, admit, finish, jobs };
 }
 
+async function reviewFixture(t, f, respond, imageInput = true, { read = true, finish = 'stop' } = {}) {
+	const gate = await import('../lib/siwc-gate.js');
+	const { projectDrawReview } = await import('../lib/draw-review.js');
+	const { agent, gateway } = f;
+	const callbacks = [], previews = [], captions = [], refs = [];
+	let saves = 0;
+	t.after(gate.registerSiwc({ catalog:[{ id:'owner', imageInput }] }));
+	f.host.root.get('attachments').saveImage = () => { saves++; throw Error('previews must stay in RAM'); };
+	agent.followup = async m => {
+		callbacks.push(m);
+		await f.begin('callback', { modify:input => Object.assign(input, m) });
+		await f.request();
+		f.event('user/message', { message:m });
+		const draw = gateway.replies.get(agent.id).draw;
+		const signal = f.context().signal;
+		const valid = () => !signal.aborted && !draw.signal.aborted && draw.pending();
+		const plan = {};
+		const inspect = projectDrawReview(draw, m.id, valid, plan, signal);
+		const messages = plan.evidence({ provider:'chatgpt-siwc', model:'owner' }, [m]);
+		for (const block of messages.at(-1).content.filter(b => b.type === 'image')) {
+			refs.push(block.attachment);
+			previews.push(gate.resolveCompanionImage(block.attachment, read));
+		}
+		const text = respond(callbacks.length, messages.at(-1).content);
+		const chunks = await Array.fromAsync(inspect([
+			{ type:'text-delta', index:0, text: '未完成的草稿' },
+			{ type:'block-end', index:0, block:{ type:'text', text } },
+			{ type:'finish', reason:{ kind:finish } },
+		]));
+		const block = chunks.find(c => c.type === 'block-end')?.block;
+		if (block) {
+			captions.push(block.text);
+			f.event('assistant/message', { message:{ content:[block] } });
+		}
+		f.finish();
+	};
+	return { callbacks, previews, refs, captions, gate, saves: () => saves };
+}
+
 test('QQ 后台绘图在实际认领的原轮锁定参考图，两张异序完成仍一次按序验图回传，后续轮次不借图', async t => {
 	const f = await backgroundDrawFixture(t);
 	const { agent, gateway } = f;
@@ -567,19 +606,8 @@ test('QQ 后台绘图在实际认领的原轮锁定参考图，两张异序完�
 	const { sharp } = f;
 	const blue = await sharp({ create:{width:8,height:8,channels:3,background:'blue'} }).png().toBuffer();
 	f.outputs.push(late.promise, blue);
-	const previews = [], callbacks = [];
-	f.host.root.get('attachments').saveImage = async ({ data, name }) => {
-		previews.push(data);
-		return { attachmentId:name };
-	};
-	agent.followup = async m => {
-		callbacks.push(m);
-		await f.begin('callback', { modify:input => Object.assign(input, m) });
-		await f.request();
-		f.event('user/message', { message:m });
-		f.event('assistant/message', { message:{ content:[{ type:'text', text:'红色和蓝色' }] } });
-		f.finish();
-	};
+	const { previews, callbacks, refs, captions, saves, gate } = await reviewFixture(t, f, () =>
+		JSON.stringify({ decisions:[{ n:1, action:'save' }, { n:2, action:'send' }], caption:'红色和蓝色' }));
 	const first = await f.admit(['a','b']);
 	assert.match(await f.draw(), /已受理后台绘图.*第 1 张/);
 	f.event('step/end');
@@ -594,9 +622,14 @@ test('QQ 后台绘图在实际认领的原轮锁定参考图，两张异序完�
 	late.resolve(f.bytes);
 	await t.waitFor(() => assert.equal(f.jobs()[0].status, 'sent'));
 	assert.equal(callbacks.length, 1);
-	assert.deepEqual(callbacks[0].content.filter(b => b.type === 'image').map(b => b.attachment.attachmentId),
-		['preview-1.webp', 'preview-2.webp']);
-	assert.deepEqual(previews, await Promise.all([f.bytes, blue].map(bytes => sharp(bytes).webp({ quality:88 }).toBuffer())));
+	assert.equal(saves(), 0);
+	assert.equal(callbacks[0].content.some(b => b.type === 'image'), false);
+	assert.deepEqual(captions, ['红色和蓝色']);
+	assert.deepEqual(previews, await Promise.all([f.bytes, blue].map(async bytes =>
+		'data:image/jpeg;base64,' + (await sharp(bytes).jpeg({ quality:88 }).toBuffer()).toString('base64'))));
+	for (const ref of refs) assert.throws(() => gate.resolveCompanionImage(ref), /expired/);
+	assert.match(f.jobs()[0].items[0].result.relPath, /_generated/);
+	assert.equal(f.jobs()[0].items[1].result, undefined);
 	assert.deepEqual(f.sent, [[qq, [{ type:'text', data:{ text:'红色和蓝色' } },
 		...[f.bytes, blue].map(bytes => ({ type:'image', data:{ file:'base64://' + bytes.toString('base64') } }))]]]);
 	assert.equal(gateway.delivery.pendingCount, 0);
@@ -1420,4 +1453,163 @@ test('分组工具说明只在当步实际声明相关工具时出现，记忆�
 	await setup(guest);
 	await f.gateway.agentSetup.mountTools(guest.ctx, 'private:54321', guest);
 	assert.deepEqual(await sections(guest), []);
+});
+
+test('QQ 验图只重画不合格项一次，复验后按原序发合格图，不外传验收指令', async t => {
+	const f = await backgroundDrawFixture(t);
+	const blue = await f.sharp({ create:{width:8,height:8,channels:3,background:'blue'} }).png().toBuffer();
+	const rejected = await f.sharp({ create:{width:8,height:8,channels:3,background:'green'} }).png().toBuffer();
+	f.outputs.push(f.bytes, rejected, blue);
+	const { callbacks, captions } = await reviewFixture(t, f, pass => JSON.stringify({
+		decisions: [{ n:1, action:'save' }, pass === 1 ? { n:2, action:'redo', fix:'补齐边缘主体' } : { n:2, action:'save' }],
+		caption: pass === 1 ? '第一稿不能送达' : '两张都好啦',
+	}));
+	await f.admit(['a']);
+	await f.draw();
+	f.event('step/end');
+	await f.admit(['b'], true);
+	await f.draw();
+	f.finish();
+	await t.waitFor(() => assert.equal(f.jobs()[0].status, 'sent'), { timeout: 6000 });
+	assert.deepEqual(f.uploads, [1, 2, 2]);
+	assert.deepEqual(callbacks.map(c => c.id), ['draw-' + f.jobs()[0].id, 'draw-' + f.jobs()[0].id + '-retry']);
+	assert.deepEqual(captions, ['[不回]', '两张都好啦']);
+	assert.deepEqual(f.sent, [[qq, [{ type:'text', data:{ text:'两张都好啦' } },
+		...[f.bytes, blue].map(bytes => ({type:'image', data:{file:'base64://' + bytes.toString('base64')}}))]]]);
+	assert.doesNotMatch(JSON.stringify(f.jobs()), /补齐边缘|第一稿|base64/);
+});
+
+for (const [name, raw, imageInput, expected, options] of [
+	['无有效结论', '漂亮极了', true, /没能确认/],
+	['视觉能力不足', '{"decisions":[{"n":1,"action":"save"}],"caption":"凭空猜测"}', false, /看不到预览/],
+	['预览未读取', '{"decisions":[{"n":1,"action":"save"}],"caption":"凭空猜测"}', true, /看不到预览/, { read:false }],
+	['结果截断', '{"decisions":[{"n":1,"action":"save"}],"caption":"完整但未完成"}', true, /没能确认/, { finish:'length' }],
+	['关闭自动返工', '{"decisions":[{"n":1,"action":"redo","fix":"纠正构图"}],"caption":""}', true, /没画好/],
+	['返工次数用尽', '{"decisions":[{"n":1,"action":"redo","fix":"纠正构图"}],"caption":""}', true, /没画好/],
+]) test('QQ 验图' + name + '时不存图、不发图、不外传原始结论', async t => {
+	const f = await backgroundDrawFixture(t, name === '关闭自动返工' ? { autoRedraw:false } : {});
+	const { callbacks, previews, captions } = await reviewFixture(t, f, () => raw, imageInput, options);
+	await f.admit(['a']);
+	await f.draw();
+	f.finish();
+	await t.waitFor(() => assert.equal(f.jobs()[0].status, 'sent'), { timeout: 6000 });
+	assert.equal(f.sent.length, 1);
+	assert.equal(f.sent[0][1].length, 1);
+	assert.match(f.sent[0][1][0].data.text, expected);
+	assert.match(captions.at(-1), expected);
+	assert.equal(f.jobs()[0].items[0].result, undefined);
+	assert.equal(previews.length, imageInput ? callbacks.length : 0);
+	assert.equal(f.uploads.length, name === '返工次数用尽' ? 2 : 1);
+});
+
+test('同批返工不复活已舍弃的图，也不能把只发不存改成入库', async t => {
+	const f = await backgroundDrawFixture(t);
+	const { previews } = await reviewFixture(t, f, pass => JSON.stringify({
+		decisions: pass === 1 ? [{ n:1, action:'drop' }, { n:2, action:'send' }, { n:3, action:'redo', fix:'纠正透视' }]
+			: [{ n:2, action:'save' }, { n:3, action:'save' }],
+		caption: '留下两张',
+	}));
+	for (const [i, id] of ['a', 'b', 'c'].entries()) {
+		if (i) f.event('step/end');
+		await f.admit([id], i > 0);
+		await f.draw();
+	}
+	f.finish();
+	await t.waitFor(() => assert.equal(f.jobs()[0].status, 'sent'), { timeout: 6000 });
+	assert.deepEqual(f.uploads, [1, 2, 3, 3]);
+	assert.equal(previews.length, 5);
+	assert.equal(f.sent.length, 1);
+	assert.equal(f.sent[0][1].length, 3);
+	const items = f.jobs()[0].items;
+	assert.equal(items[0].result, undefined);
+	assert.equal(items[1].result, undefined);
+	assert.match(items[2].result.relPath, /_generated/);
+});
+
+test('QQ 验图复用普通 API 的本轮临时预览读取，验收结束后不可继续', async () => {
+	const { PiAiAdapter } = await importDshPackage('dsh-llm-pi-ai');
+	const { projectDrawReview } = await import('../lib/draw-review.js');
+	const { prepareReview } = await import('../../../addons/character-draw/review.mjs');
+	const sharp = await (await import('../lib/imageconv.js')).loadSharp();
+	const bytes = await sharp({ create:{width:16,height:16,channels:3,background:'red'} }).png().toBuffer();
+	const signal = new AbortController().signal;
+	const batch = { items:[{}] };
+	const { review } = await prepareReview(batch, new Map([[0, {result:{ bytes, brief:'red', publish:assert.fail }}]]), signal);
+	const id = 'draw-synthetic';
+	const input = { role:'user', id, content:[{ type:'text', text:'验收' }],
+		source:{ origin:'character-draw', drawRequestId:id } };
+	const route = { provider:'local', model:'vision' };
+	const profile = { modelErrors:new Map(), maxRequestImageBytes:8_000_000, requestImageBudgetCount:4,
+		requestImagePixelBudget:1_000_000, streamIdleTimeoutMs:5000 };
+	const profiles = new Map([[route.provider, profile]]);
+	const adapter = new PiAiAdapter({ profiles:() => profiles, resolveApiKey:() => 'test' });
+	const selected = { id: route.model, name:'fixture', provider:route.provider, input:['text','image'],
+		api:'openai-completions', baseUrl:'https://example.invalid', reasoning:false, contextWindow:32768 };
+	const text = JSON.stringify({decisions:[{n:1,action:'send'}],caption:'看到了'});
+	const requests = [];
+	const models = {
+		getModels: () => [selected], getModel: () => selected,
+		async *streamSimple(_, context) {
+			requests.push(context);
+			yield { type:'text_end', contentIndex:0, content:text };
+			yield { type:'done', message:{...selected, usage:{input:10,output:1,totalTokens:11}, stopReason:'stop',
+				content:[{type:'text',text}] } };
+		},
+	};
+	adapter.snapshot = { profiles, models };
+	const entry = { adapter };
+	const llm = { registration: () => entry, streamWithRegistration: assert.fail };
+	const draw = { review }, plan = {};
+	const inspect = projectDrawReview(draw, id, () => true, plan, signal);
+	const vision = await plan.prepareEvidence(llm, route);
+	assert.ok(vision);
+	const messages = plan.evidence(route, [input], vision);
+	assert.equal(vision.matches(route), true);
+	assert.equal(vision.matches({ ...route, model:'other' }), false);
+	const chunks = await Array.fromAsync(inspect(vision.stream({ ...route, messages, signal }, adapter.snapshot, models)));
+	const image = requests[0].messages.at(-1).content.find(c => c.type === 'image');
+	assert.equal(image.data, review.previews[0].data.toString('base64'));
+	assert.equal(chunks.find(c => c.type === 'block-end').block.text, '看到了');
+	assert.doesNotMatch(JSON.stringify(chunks), /decisions|replayState/);
+	assert.equal(vision.matches(route), false);
+	assert.throws(() => vision.stream({ ...route, messages, signal }, adapter.snapshot, models));
+});
+
+test('QQ 只发不存对返工也生效，验图模型要求保存或勾选贴纸入库均不能覆盖', async t => {
+	const { resolvePaths } = await import('../../../addons/character-draw/draw-engine.mjs');
+	const { notesFile } = await import('../../../addons/character-draw/album-store.mjs');
+	const f = await backgroundDrawFixture(t);
+	let imports = 0;
+	Object.defineProperty(f.gateway, 'stickers', { value: { importSheet: () => { imports++; return []; } } });
+	const commands = [];
+	await reviewFixture(t, f, (pass, content) => {
+		commands.push(content.map(c => c.text).join(''));
+		return JSON.stringify({ decisions: [pass === 1 ? { n:1, action:'redo', fix:'补齐边缘' } : { n:1, action:'save' }],
+			caption:pass === 1 ? '' : '这张只发给你' });
+	});
+	await f.admit(['a']);
+	assert.match(await f.draw('chat', { scene:'sticker', prompt:'高兴\n疑惑\n惊讶\n睡着', save_stickers:true, save_to_album:false }), /已受理/);
+	f.finish();
+	await t.waitFor(() => assert.equal(f.jobs()[0].status, 'sent'), { timeout:6000 });
+	assert.deepEqual(f.uploads, [1, 1]);
+	assert.match(commands[0], /只发不存，禁止 save，可返工/);
+	assert.match(commands[1], /只发不存，禁止 save，不可再返工/);
+	assert.equal(f.sent.length, 1);
+	assert.equal(f.sent[0][1][1].data.file, 'base64://' + f.bytes.toString('base64'));
+	assert.equal(f.jobs()[0].items[0].result, undefined);
+	const paths = resolvePaths();
+	for (const file of [paths.historyPath, paths.generatedDir, notesFile(paths)]) assert.equal(existsSync(file), false);
+	assert.equal(imports, 0);
+});
+
+test('Web 同步绘图和 QQ 早安图不能承诺只发不存，拒绝时不读参考图也不计费', async t => {
+	const f = await drawFixture(t);
+	for (const [channel, mode] of [['dsh', 'chat'], ['qq-private', 'morning']]) {
+		await f.begin(channel, { modify:f.images('a') });
+		await f.request();
+		assert.match(await f.draw(mode, { save_to_album:false }), /只发不存仅支持主人 QQ 后台绘图.*未提交/);
+		await assert.rejects(f.draw(mode, { save_to_album:'false' }), { code:'INVALID_ARGS' });
+	}
+	assert.deepEqual(f.uploads, []);
+	assert.deepEqual(f.reads, []);
 });

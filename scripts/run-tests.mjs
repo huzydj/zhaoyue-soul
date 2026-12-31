@@ -74,6 +74,7 @@ try {
 	// 1. Core soul-core suites
 	const soulCoreQuick = [
 		'packages/soul-core/test/loop-request.mjs',
+		'packages/soul-core/test/draw-cleanup.mjs',
 		'packages/soul-core/test/background-browse.mjs',
 		'packages/soul-core/test/background-ownership.mjs',
 		'packages/soul-core/test/siwc-background.mjs',

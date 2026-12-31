@@ -137,8 +137,10 @@ export function rememberQqSend(gateway, id, text, channelId) {
 	catch { gateway.log('warn', '[fish-soul] QQ 消息已送达，更新引用缓存失败'); }
 }
 
-export function recordQqReply(gateway, row, paragraphs, proactive) {
-	gateway.soul.journalOut?.(row.channel_id, paragraphs.join('\n'), { proactive });
+export function recordQqReply(gateway, row, paragraphs, proactive, drawRequestId) {
+	gateway.soul.journalOut?.(row.channel_id, paragraphs.join('\n'), {
+		proactive, ...(drawRequestId && { sourceId: drawRequestId })
+	});
 	gateway.slang?.observe(row.channel_id, '', paragraphs.join(' '), { self: true });
 	gateway.history.noteSent(row, paragraphs);
 }
@@ -157,7 +159,7 @@ function finish(gateway, turn, reply, messages, result) {
 	if (queuedCount) st.qqTiming?.mark('queuedOut');
 	if (interrupted) st.qqTiming?.mark('interrupted');
 	if (sentParagraphs.length > 0 && (current() || (st.qqDelivery && canRecordQqReceipt(gateway, turn.binding, row.channel_id))))
-		recordQqReply(gateway, row, sentParagraphs, st.proactive === true);
+		recordQqReply(gateway, row, sentParagraphs, st.proactive === true, turn.binding?.drawRequestId);
 	if (interrupted) {
 		const active = current();
 		// row is the transport target and may be projected from a hub binding.
@@ -190,6 +192,14 @@ export async function sendQqReply(gateway, turn, reply) {
 		// Keep the caption and all originals in one physical QQ message.
 		// Only the transport result can confirm it, never the model's text.
 		if (!canSend() || !reply.caption) return false;
+		if (st.draw.review) {
+			const { decision, review } = st.draw;
+			if (!decision || decision.redo) return false;
+			const { images, albumImages } = await review.release(decision, turn.binding.drawRequestId, canSend);
+			if (!canSend()) return false;
+			st.draw.images = images;
+			turn.binding.drawImages = albumImages;
+		}
 		const segs = [{ type: 'text', data: { text: reply.caption } },
 			...st.draw.images.map(bytes => ({ type: 'image', data: { file: 'base64://' + bytes.toString('base64') } }))];
 		const messages = [{ text: reply.caption, segs }];

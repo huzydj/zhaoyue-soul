@@ -141,6 +141,15 @@ test('compose in fixed order, reject duplicate contributions, stale scopes, late
 		addPlugin('evidence', (_, list) => { order.push('evidence'); return [...list, 'image']; });
 		addPlugin('history', () => { order.push('history'); return { messages: ['filtered'] }; });
 		addPlugin('route', (_, open) => { order.push('route'); return open(seed); });
+		addPlugin('budget', handle => {
+			assert.equal(handle.config, seed);
+			order.push('budget');
+			return (source, final) => {
+				assert.equal(source, request);
+				assert.deepEqual(final, ['filtered', 'image']);
+				order.push('check');
+			};
+		});
 		const start = payload => ctx.waterfall('agent/request', payload, () => Promise.resolve(seed));
 		await assert.rejects(start({ ...event, attempt: undefined }), /主循环扩展/);
 		await assert.rejects(start({ ...event, attempt: { version: 2 } }), /主循环扩展/);
@@ -156,7 +165,7 @@ test('compose in fixed order, reject duplicate contributions, stale scopes, late
 		await prepare(llm, seed, signal);
 		assert.throws(() => project({ ...request, sessionId: 'other' }), /scope/);
 		assert.deepEqual(project(request), ['filtered', 'image']);
-		assert.deepEqual(order, ['route', 'route', 'history', 'evidence']);
+		assert.deepEqual(order, ['route', 'budget', 'route', 'budget', 'history', 'evidence', 'check']);
 		assert.throws(() => project(request), /scope/);
 		await start(event);
 		await prepare(llm, seed, signal);

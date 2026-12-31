@@ -301,6 +301,7 @@ test('opening the panel never draws a timer, changes a chat pause, or exposes id
 	setKv(db, 'digest.last', { at, channelId: privateMarker, summary: privateMarker });
 	const master = 'private:' + privateMarker;
 	const getConfig = () => ({ masterQqUin: privateMarker, qq: { enabled: true }, embedding: { model: 'Qwen/Qwen3-Embedding-8B' },
+		conversation: { contextLimit:100000, other:privateMarker },
 		growth: {}, proactive: { casual: { enabled:true } }, retrieval: { rerank: { maxCandidates: 3, baseURL: 'https://' + privateMarker + '.invalid/v1/rerank', model: 'bad model ' + privateMarker, apiKey: privateMarker } } });
 	const deps = { db, getConfig, clock: { now: () => at }, worker: { coverageSnapshot: () => ({}) },
 		persona: { name:'昭玥', ownerRelationship:'longterm-partner', staticText: privateMarker }, channel:{ connected:true },
@@ -316,6 +317,11 @@ test('opening the panel never draws a timer, changes a chat pause, or exposes id
 	assert.equal(state.voice.tts, '自定义模型');
 	assert.equal(state.memory.model, 'Qwen/Qwen3-Embedding-8B');
 	assert.equal(state.models.subscription.model, 'deepseek-chat');
+	assert.equal(state.models.idleThreshold, 64000);
+	assert.equal(state.models.pressureThreshold, 72000);
+	assert.equal(state.models.emergencyThreshold, 80000);
+	assert.equal(state.models.idleDelayMs, 900000);
+	assert.equal(state.models.pressureDelayMs, 10000);
 	assert.equal(state.memory.rerank.maxCandidates, 3);
 	assert.equal(state.memory.rerank.model, '自定义模型');
 	assert.equal(state.memory.rerank.baseURL, undefined);

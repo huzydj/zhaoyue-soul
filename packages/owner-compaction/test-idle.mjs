@@ -22,7 +22,7 @@ function fixture(t, startup = false) {
   };
   const agent = { id: session.id, session, status: 'idle' };
   const gateway = {
-    getConfig: () => ({ ownerBrain: { route: startup ? 'siwc' : 'api' } }),
+    getConfig: () => ({ ownerBrain: { route: startup ? 'siwc' : 'api' }, conversation: { idleDelayMs: 1200 } }),
     chatForSession: () => row, isMasterChannel: () => true, isOurSession: () => true,
     db: { prepare: () => ({ get: () => row }) }, ownerAnchorSession: () => row,
     masterQq: () => '12345', qqConfig: () => ({ enabled: true }), isPaused: () => false,
@@ -32,7 +32,7 @@ function fixture(t, startup = false) {
   const scope = {
     on(name, fn) { hooks.set(name, fn); },
     effect(fn) { const cleanup = fn(); if (cleanup) cleanups.push(cleanup); },
-    tokenMeter: { measure: () => ({ totalTokens: 130_000 }) },
+    tokenMeter: { measure: () => ({ totalTokens: 90_000 }) },
     compaction: { compactIdle: async (a, signal) => {
       calls.push(signal);
       await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
@@ -52,6 +52,119 @@ function fixture(t, startup = false) {
   return { agent, gateway, hooks, scope, calls, resumes, events, advance, finish, deadlines, dispose,
     inbox: () => hooks.get('agent/inbox/inserted')({ agent }) };
 }
+
+for (const [tokens, wait, contextLimit] of [
+  [64000, 900000, 0], [127999, 900000, 0], [128000, 10000, 0],
+  [71999, 900000, 100000], [72000, 10000, 100000],
+]) {
+  test('owner two idle tiers, price=' + tokens + ', delay=' + wait + ', limit=' + contextLimit, async t => {
+    const f = fixture(t);
+    f.agent.session.requestContext = () => ({ contextWindow: 1000000 });
+    f.gateway.getConfig = () => ({ ownerBrain: { route: 'api' }, conversation: { contextLimit } });
+    f.scope.tokenMeter.measure = () => ({ totalTokens: tokens });
+    f.finish();
+    await f.advance(9999);
+    assert.equal(f.calls.length, 0);
+    if (wait > 10000) {
+      await f.advance(1);
+      await f.advance(wait - 10001);
+      assert.equal(f.calls.length, 0);
+    }
+    await f.advance(1);
+    assert.equal(f.calls.length, 1);
+    await f.advance(900000);
+    assert.equal(f.calls.length, 1);
+  });
+}
+
+test('a successful idle checkpoint does not postpone the next full high-pressure turn', async t => {
+  const f = fixture(t);
+  f.gateway.getConfig = () => ({ ownerBrain: { route: 'api' } });
+  f.scope.tokenMeter.measure = () => ({ totalTokens: 130000 });
+  let checks = 0;
+  f.scope.compaction.compactIdle = async () => { checks++; return {}; };
+  f.finish();
+  await f.advance(10000);
+  assert.equal(checks, 1);
+  f.finish();
+  await f.advance(10000);
+  assert.equal(checks, 2);
+});
+
+test('a small resumed model uses its own pressure tier and a new message cancels the check', async t => {
+  const f = fixture(t);
+  f.agent.session.requestContext = () => ({ contextWindow: 100000 });
+  f.gateway.getConfig = () => ({ ownerBrain: { route: 'api' }, conversation: { pressureDelayMs: 25000 } });
+  f.scope.tokenMeter.measure = () => ({ totalTokens: 72000 });
+  const resume = () => f.hooks.get('agent/created')({ agent: f.agent, source: 'resume' });
+  resume();
+  await f.advance(24999);
+  f.inbox();
+  await f.advance(900000);
+  assert.equal(f.calls.length, 0);
+  resume();
+  await f.advance(25000);
+  assert.equal(f.calls.length, 1);
+});
+
+test('high-pressure and routine deadlines both reprice on panel edits', async t => {
+  const f = fixture(t);
+  const conversation = {};
+  f.gateway.getConfig = () => ({ ownerBrain: { route: 'api' }, conversation });
+  f.finish();
+  await f.advance(15000);
+  assert.equal(f.calls.length, 0);
+  Object.assign(conversation, { pressureDelayMs: 20000, pressureThreshold: 85000 });
+  f.hooks.get('fish-soul/idle-delay-changed')({ gateway: f.gateway });
+  await f.advance(4999);
+  assert.equal(f.calls.length, 0);
+  await f.advance(1);
+  assert.equal(f.calls.length, 1);
+});
+
+test('owner idle delay follows the saved setting on resume and after each completed exchange', async t => {
+  const f = fixture(t);
+  const conversation = { idleDelayMs: 90000 };
+  f.gateway.getConfig = () => ({ ownerBrain: { route: 'api' }, conversation });
+  f.hooks.get('agent/created')({ agent: f.agent, source: 'resume' });
+  await f.advance(89999);
+  assert.equal(f.calls.length, 0);
+  f.inbox();
+  f.finish();
+  await f.advance(89999);
+  assert.equal(f.calls.length, 0);
+  await f.advance(1);
+  assert.equal(f.calls.length, 1);
+  f.inbox();
+  f.finish();
+  conversation.idleDelayMs = 0;
+  f.hooks.get('fish-soul/idle-delay-changed')({ gateway: f.gateway });
+  await f.advance(299999);
+  assert.equal(f.calls.length, 1, 'a shorter delay cannot bypass the failed-summary backoff');
+  await f.advance(1);
+  assert.equal(f.calls.length, 2);
+});
+
+test('editing the idle delay reprices a pending timer from its original idle time', async t => {
+  const f = fixture(t);
+  const conversation = { idleDelayMs: 1200 };
+  f.gateway.getConfig = () => ({ ownerBrain: { route: 'api' }, conversation });
+  f.finish();
+  await f.advance(1000);
+  const edit = f.hooks.get('fish-soul/idle-delay-changed');
+  conversation.idleDelayMs = 60000;
+  edit({ gateway: f.gateway });
+  await f.advance(15000);
+  assert.equal(f.calls.length, 0);
+  conversation.idleDelayMs = 20000;
+  edit({ gateway: {} });
+  await f.advance(3000);
+  edit({ gateway: f.gateway });
+  await f.advance(999);
+  assert.equal(f.calls.length, 0);
+  await f.advance(1);
+  assert.equal(f.calls.length, 1);
+});
 
 test('active owner needs matching live and cached activation, not just the same session and channel', t => {
   const { gateway, agent } = fixture(t);
@@ -117,10 +230,14 @@ test('a late catalogue lookup cannot clear a newer budget or transfer it to a re
 test('emergency compaction is per agent and turn and does not suppress idle resume', async t => {
   const { agent, scope, hooks, calls, advance } = fixture(t);
   const resumed = { ...agent }, emergency = [];
-  scope.compaction.compactIfNeeded = async owner => { emergency.push(owner); return true; };
-  const check = (owner, turn) => hooks.get('agent/pre-step')({
-    agent: owner, signal: new AbortController().signal, turn,
-  }, async () => undefined);
+  scope.compaction.compactPrepared = async owner => { emergency.push(owner); return true; };
+  const check = async (owner, turn) => {
+    let prepare;
+    const signal = new AbortController().signal;
+    const config = await hooks.get('agent/request')({ agent: owner, signal, turn, step: 1,
+      attempt: { version: 1, register(fn) { prepare = fn; } } }, async () => route);
+    await prepare({ prepareCall: seed => ({ config: seed, context: { contextWindow: 100000 } }) }, config, signal);
+  };
   await check(agent, 1);
   await check(agent, 1);
   await check(agent, 2);

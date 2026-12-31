@@ -1,5 +1,5 @@
 // One waterfall per DSH request attempt. Plugins contribute in any order,
-// but the actual request always flows through route -> history -> evidence.
+// the attempt is priced after routing and checked again after projection.
 import { prepareOwnerCall } from './sol-cache.js';
 import { timingFor } from './qq-timing.js';
 
@@ -15,7 +15,7 @@ export function onLoopRequest(ctx, _gateway, contribute, options) {
 
 		const hooks = {};
 		const plan = { agent, signal };
-		for (const name of ['route', 'history', 'prepareEvidence', 'evidence']) {
+		for (const name of ['route', 'budget', 'history', 'prepareEvidence', 'evidence']) {
 			Object.defineProperty(plan, name, {
 				get: () => hooks[name],
 				set(fn) {
@@ -34,14 +34,15 @@ export function onLoopRequest(ctx, _gateway, contribute, options) {
 			delete event[slot];
 			Object.freeze(hooks);
 		}
-		if (hooks.route || hooks.history || hooks.evidence)
+		if (hooks.route || hooks.budget || hooks.history || hooks.evidence)
 			register(attempt, agent, session, signal, config, hooks);
 		return config;
 	}, options);
 }
 
-function register(attempt, agent, session, signal, config, { route, history, prepareEvidence, evidence }) {
+function register(attempt, agent, session, signal, config, { route, budget, history, prepareEvidence, evidence }) {
 	const policy = {};
+	let checkBudget;
 	let phase = 'prepare';
 	async function prepare(llm, seed, activeSignal) {
 		if (phase !== 'prepare' || signal !== activeSignal || seed !== config || session !== agent.session)
@@ -59,6 +60,11 @@ function register(attempt, agent, session, signal, config, { route, history, pre
 		};
 		const handle = await (route ? route(llm, open) : open(config));
 		signal.throwIfAborted();
+		// Only the prepared attempt knows the actual route and its window.
+		if (budget) {
+			checkBudget = await budget(handle);
+			signal.throwIfAborted();
+		}
 		if (history) timingFor(signal)?.mark('prepared');
 		phase = 'project';
 		return history ? Object.freeze({ ...handle, systemPromptUpdate: undefined }) : handle;
@@ -75,8 +81,9 @@ function register(attempt, agent, session, signal, config, { route, history, pre
 		}
 		let messages = view?.messages ?? request.messages;
 		if (evidence) messages = evidence(request, messages, policy.vision);
+		checkBudget?.(request, messages);
 		if (history && policy.supported) policy.plan = view?.breakpoints(messages);
 		return messages;
 	}
-	attempt.register(prepare, history || evidence ? project : undefined);
+	attempt.register(prepare, history || evidence || budget ? project : undefined);
 }

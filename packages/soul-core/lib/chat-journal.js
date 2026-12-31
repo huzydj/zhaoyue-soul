@@ -167,6 +167,15 @@ export class ChatJournal {
 		c.lastAt = l.at;
 	}
 
+	removeDrawReply(channelId, seq) {
+		const removed = this.db.prepare("DELETE FROM owner_stream WHERE channel_id=? AND self=1 AND kind='chat' AND seq=?")
+			.run(channelId, seq);
+		if (!removed.changes) return;
+		if (this.hasKv) this.db.prepare('DELETE FROM kv WHERE key IN (?,?)').run(progressKey(seq), replyKey(seq));
+		const chat = this.chats.get(channelId);
+		if (chat) chat.recent = chat.recent.filter(line => line.seq !== seq);
+	}
+
 	recentEntries(channelId, n = 4, ownerId) {
 		const recent = this.chats.get(channelId)?.recent ?? [];
 		return (group(channelId) ? recent : recentSegment(recent, ownerId)).slice(-n);

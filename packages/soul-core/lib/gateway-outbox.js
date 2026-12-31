@@ -50,7 +50,7 @@ export function createGatewayOutbox(gateway) {
 				const text = voice ? item.text.replace(/^\[语音\] /, '') : item.text;
 				if (text && (text !== '[图片]' || item.segs.some(s => s.type === 'text'))) {
 					gateway.quirks?.delivered?.(item.meta.sessionId, text);
-					recordQqReply(gateway, item, [text], kind === 'video-reply' || item.meta.proactive === true);
+					recordQqReply(gateway, item, [text], kind === 'video-reply' || item.meta.proactive === true, item.meta.drawRequestId);
 				}
 			} else {
 				if (['life', 'routine'].includes(kind)) gateway.soul.journalOut?.(item.channel_id, item.text, { proactive: true });

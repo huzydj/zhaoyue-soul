@@ -17,6 +17,15 @@
   "bridge": { "host": "127.0.0.1", "port": 17743 },
   "core": {
     "commandAliases": ["soul"],
+    "conversation": {
+      "contextLimit": 0,
+      "idleThreshold": 64000,
+      "idleDelayMs": 900000,
+      "pressureThreshold": 128000,
+      "pressureDelayMs": 10000,
+      "emergencyPercent": 80,
+      "reasoningChars": 0
+    },
     "retrieval": { "ownerTopK": 3, "ownerCharBudget": 550, "ownerFallbackTopK": 2 },
     "tools": { "sessionAllow": "master", "companionSlim": true },
     "ownerBrain": { "route": "api", "backgroundSiwc": false }

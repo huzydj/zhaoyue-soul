@@ -1,6 +1,7 @@
 // Authenticated panel entry. Keep the request gate active during startup
 // and delegate settings to the same per-instance services as the gateway.
 import { ownerAvailability } from './panel/owner.js';
+import { drawReplyRoute, eraseDraw } from './draw-erasure.js';
 import { localTimeZone, roleTimeZone } from './civil-time.js';
 import { readBody, sameOrigin } from './panel/routes/http.js';
 import { handleChannelRoute } from './panel/routes/channels.js';
@@ -101,7 +102,11 @@ export function registerRoutes(ctx, { channels = {}, memory = {}, search = {}, .
 				}
 				if (method === 'POST' && !/^application\/json(?:\s*;|$)/i.test(req.headers?.['content-type'] ?? ''))
 					return send(415, { ok: false, error: '需要 JSON 请求。' });
-				return await draw.drawPanel({ method, path, url, req, res, send, sameOrigin, current: () => plugin() === draw });
+				const current = () => plugin() === draw;
+				if (path === '/album/replies' || path === '/album/replies/delete') return await drawReplyRoute(request, current);
+				const erase = path === '/album/delete' && method === 'POST' ?
+					photo => eraseDraw(deps, current, { photo }) : undefined;
+				return await draw.drawPanel({ method, path, url, req, res, send, sameOrigin, current, eraseDraw: erase });
 			}
 			if ((path.startsWith('/inspector/') || path === '/qq/held-receipt' || path === '/import/memories') &&
 				await handleInspectionRoute(request)) return;

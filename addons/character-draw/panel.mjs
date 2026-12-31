@@ -1,4 +1,5 @@
 import { handleAlbumRoute } from './album.mjs';
+import { albumOperations } from './album-links.mjs';
 import { generateImage, loadConfig } from './draw-engine.mjs';
 import { ProviderError } from './providers.mjs';
 import { isObject, RecipeError, requireValue } from './recipe.mjs';
@@ -17,13 +18,14 @@ async function limitedBody(req, bytes) {
 	return Buffer.concat(chunks).toString('utf8');
 }
 
-export function createDrawPanel(paths, inline) {
+export function createDrawPanel(paths, inline, { getQueue } = {}) {
 	return async function drawPanel(request) {
 		const { method, path, req, send, current } = request;
 		try {
 			if (path.startsWith('/album/')) {
 				const cfg = loadConfig(paths, inline);
-				return await handleAlbumRoute({ ...request, readBody: req => limitedBody(req, 16384) },
+				return await handleAlbumRoute({ ...request, readBody: req => limitedBody(req, 16384),
+					drawOps: albumOperations(paths, getQueue, request.eraseDraw) },
 					{ ...paths, excludeRefs: [cfg.refImage, cfg.fallbackRefImage].filter(Boolean) });
 			}
 			if (method === 'GET' && path === '/draw/state') return send(200, drawingState(paths, inline).state);

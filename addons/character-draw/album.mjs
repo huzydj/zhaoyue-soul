@@ -1,9 +1,9 @@
 // The host's owner-only panel gate handles authentication before these routes.
-import { randomBytes } from 'node:crypto';
-import { lstatSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, readdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { albumDir, cleanText, ensureLocalDir, briefText, idPattern, settings, maxSettings, validInterval, regular, readSettings } from './album-store.mjs';
-import { catalog, listPhotos, photoBytes } from './album-catalog.mjs';
+import { albumDir, cleanText, ensureLocalDir, briefText, idPattern, settings, maxSettings, validInterval, regular, readSettings, replace } from './album-store.mjs';
+import { catalog, listPhotos, photoBytes, photoRevision } from './album-catalog.mjs';
+import { deletePhoto } from './album-delete.mjs';
 export { creativeFeedback, recordAlbumEvent } from './album-store.mjs';
 
 const frameFile = /^[a-f0-9]{64}\.jpg$/;
@@ -27,17 +27,6 @@ function serialize(prefs) {
 	const text = JSON.stringify(prefs);
 	if (Buffer.byteLength(text) > maxSettings) throw new Error('收藏记录过大');
 	return text;
-}
-
-function replace(file, content) {
-	const tmp = file + '.' + randomBytes(8).toString('hex') + '.tmp';
-	try {
-		writeFileSync(tmp, content, { flag: 'wx', mode: 0o600, flush: true });
-		renameSync(tmp, file);
-	} catch (error) {
-		if (error.code !== 'EEXIST') try { unlinkSync(tmp); } catch { /* best effort */ }
-		throw error;
-	}
 }
 
 async function saveSettings(paths, previous, prefs, index, active) {
@@ -83,9 +72,10 @@ async function saveSettings(paths, previous, prefs, index, active) {
 
 // Serialize edits across panel tabs while an earlier frame is still encoding.
 let edits = Promise.resolve();
-function update(paths, action, body, active) {
+function update(paths, action, body, active, drawOps) {
 	const pending = edits.then(async () => {
 		if (!active()) return null;
+		if (action === 'delete') return deletePhoto(paths, body, active, drawOps);
 		const previous = readSettings(paths);
 		const prefs = { ...previous };
 		const index = action === 'frame' && !body.enabled ? null : await catalog(paths);
@@ -128,7 +118,7 @@ function update(paths, action, body, active) {
 	return pending;
 }
 
-export async function handleAlbumRoute({ method, path, url, req, res, send, readBody, sameOrigin, deps, current }, paths) {
+export async function handleAlbumRoute({ method, path, url, req, res, send, readBody, sameOrigin, deps, current, drawOps }, paths) {
 	const fail = (code, error) => send(code, { ok: false, error });
 	const missing = () => fail(404, '图片不存在或已更改，请刷新相册');
 	const active = () => !deps?.gateway?.stopped && !req.aborted && current?.() !== false;
@@ -154,7 +144,8 @@ export async function handleAlbumRoute({ method, path, url, req, res, send, read
 			if (!row || !active()) return missing();
 			if (path === '/album/photo') {
 				const prefs = readSettings(paths);
-				return send(200, { ok: true, item: { ...row.item, favorite: prefs.favorites.includes(id), feedback: prefs.feedback[id] } });
+				return send(200, { ok: true, revision: photoRevision(row),
+					item: { ...row.item, favorite: prefs.favorites.includes(id), feedback: prefs.feedback[id] } });
 			}
 			const tiny = path === '/album/thumb';
 			let bytes;
@@ -169,7 +160,7 @@ export async function handleAlbumRoute({ method, path, url, req, res, send, read
 			res.end(bytes);
 			return true;
 		}
-		if (method === 'POST' && ['/album/favorite', '/album/frame', '/album/feedback'].includes(path)) {
+		if (method === 'POST' && ['/album/favorite', '/album/frame', '/album/feedback', '/album/delete'].includes(path)) {
 			if (Number(req.headers?.['content-length']) > 2048) return fail(413, '请求过大');
 			let body;
 			try {
@@ -179,13 +170,17 @@ export async function handleAlbumRoute({ method, path, url, req, res, send, read
 			} catch { return fail(400, '请求格式无效'); }
 			const action = path.slice('/album/'.length);
 			if (action !== 'frame' && (typeof body?.id !== 'string' || !idPattern.test(body.id))) return fail(400, '照片标识无效');
+			if (action === 'delete' && (body.confirm !== true || !['album', 'all'].includes(body.scope) ||
+				typeof body.revision !== 'string' || !idPattern.test(body.revision) || Object.keys(body).length !== 4))
+				return fail(400, '请重新打开照片，选择删除范围并确认');
 			if (action === 'feedback' && (!scopes.includes(body.scope) || typeof body.text !== 'string' || body.text.length > 120 ||
 				(body.text.trim() && !cleanText(body.text, 120)))) return fail(400, '请检查评价范围和内容，最多 120 字');
 			if (action === 'favorite' && typeof body.favorite !== 'boolean') return fail(400, '收藏参数无效');
 			if (action === 'frame' && (typeof body?.enabled !== 'boolean' || !validInterval(body.intervalSeconds)))
 				return fail(400, '相框参数无效');
 			if (!active()) return fail(409, '相册已停止，请重新进入');
-			const next = await update(paths, action, body, active);
+			const next = await update(paths, action, body, active, drawOps);
+			if (next?.error) return fail(next.status, next.error);
 			return next ? send(200, next) : missing();
 		}
 		return fail(404, '未找到相册操作');

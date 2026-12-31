@@ -1,4 +1,5 @@
 import { onLoopRequest } from './loop-request.js';
+import { projectDrawReview } from './draw-review.js';
 import { consumeSummary, denied, mayFallback, partialSummary, summaryDenied } from './siwc-summary.js';
 export { mayFallback, streamOwnerSummary } from './siwc-summary.js';
 import { isHistoryMetadata } from '@zhaoyue-soul/shared/channel-hints';
@@ -237,6 +238,10 @@ export function installSiwcRouting(ctx, owner, gate) {
 		checkCurrent();
 		const route = await chooseRoute(event, request, config, checkCurrent);
 		checkCurrent();
+		if (request.drawActive) {
+			const draw = gateway.replies.get(agent.id).draw;
+			if (draw.review) request.inspectDraw = projectDrawReview(draw, caller.drawReply.requestId, request.drawActive, plan, signal);
+		}
 		if (request.owner) request.route = route;
 		const same = sameApiTarget(route, config);
 		if (same && !request.owner) return route;
@@ -627,6 +632,7 @@ export function installSiwcRouting(ctx, owner, gate) {
 		if (apiCall && request?.route) {
 			stream = trackedApiStream(request, stream);
 		}
+		if (loop && request?.inspectDraw) stream = request.inspectDraw(stream);
 		return trace && loop ? timedStream(trace, stream) : stream;
 	}, { global: true });
 

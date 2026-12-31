@@ -669,7 +669,7 @@ window.__ModuleLoader__.load({
 			tone: ["correctionTone", "replyTokens"],
 			qq: ["adaptiveBatch", "batchMs", "batchMaxMs", "replyWindowMinutes", "followUpSmart"],
 			history: ["focusedOwnerHistory", "focusedModels", "compactToolPrompts", "compactHistoryHints", "imageTurns", "reasoningChars"],
-			summary: ["idleThreshold", "retainTokens", "summaryTokens"],
+			summary: ["contextLimit", "idleDelayMs", "idleThreshold", "pressureDelayMs", "pressureThreshold", "emergencyPercent", "retainTokens", "summaryTokens"],
 			room: ["morning", "noon", "afternoon", "evening"]
 		};
 
@@ -727,6 +727,9 @@ window.__ModuleLoader__.load({
 			const field = (key, title, min, max, step, unit, meta) => Row({ title, meta },
 				Num({ value: draft[key], min, max, step, "aria-label": title, disabled: busy,
 					onChange: e => set(key, e.target.value === "" ? "" : Number(e.target.value)) }), Muted(unit));
+			const delayField = (key, title, meta) => Row({ title, meta },
+				Num({ value: draft[key] === "" ? "" : draft[key] / 1000, min: 0, max: 86400, step: 1,
+					"aria-label": title, disabled: busy, onChange: e => set(key, e.target.value === "" ? "" : Math.round(Number(e.target.value) * 1000)) }), Muted("秒"));
 			const toggle = (key, title, meta) => Row({ title, meta },
 				h(Switch, { checked: draft[key], onChange: v => set(key, v), label: title, disabled: busy }));
 			const pick = (key, title, opts, meta) => Row({ title, meta },
@@ -764,12 +767,21 @@ window.__ModuleLoader__.load({
 					toggle("compactToolPrompts","精简工具说明","主人 QQ 私聊使用较短的常用工具说明。保留参数约束、工具和权限。"),
 					toggle("compactHistoryHints","精简历史提示","保留时间、时区和原话。桌宠和房间语音从首轮就用短标签，回复规则放到本轮上下文。去掉多余的系统换模提示。"),
 					field("imageTurns","近期保留原图",0,64,1,"轮","保留本轮及此前指定轮次。订阅连聊时，已发送的旧图可保留到下次清理快照、重建历史或空闲 10 分钟后的新请求。填 0 关闭按轮次清理，图片数量和大小限制仍生效。"),
-					field("reasoningChars","历史思考提前压缩",0,256000,1000,"字符","可整理的旧思考达到该长度时，空闲后提前整理完整旧轮次。填 0 仅按上下文压力压缩。")) : null,
+					field("reasoningChars","可读推理文本提前压缩",0,256000,1000,"字符","默认 0 关闭。只数旧轮次里模型返回的可读推理文字，GPT 返回的是推理摘要，字符数与计费的思考 token 不同。达到后即使未到常规阈值，也可在常规等待后整理完整旧轮次。")) : null,
 				visible.has("summary") ? Group(section("summary"),
 					h("p", { className:"fs-caption" }, "选择并启用 ChatGPT 订阅后，摘要沿用订阅主聊的模型和思考档位，消耗订阅额度。订阅不可用时，空闲压缩延后，紧急压缩才会尝试备用 API。"),
 					h("p", { className:"fs-caption" }, "ACP 模型（含 Neon）自行管理上下文，手动 /compact 会调用备用 API。选择常规 API 时，摘要跟随主聊模型和档位。API 调用单独计费。"),
-					field("idleThreshold","空闲压缩阈值",24000,192000,1000,"token","主人会话空闲或恢复时检查。"),
-					field("retainTokens","保留近期原文",4096,96000,1000,"token","空闲压缩的目标值。紧急压缩仍按模型窗口处理。"),
+					field("contextLimit","主会话上下文上限",0,10000000,1,"token","填 0 跟随模型窗口。填 100000 时，取 10 万与本次模型窗口中较小值。按估算输入预留回复，整理后仍放不下会停止本次请求。"),
+					field("idleThreshold","空闲压缩阈值",24000,10000000,1000,"token","常规档。达到后等待空闲，将较早的完整对话整理为摘要。"),
+					delayField("idleDelayMs","常规空闲等待","默认 900 秒（15 分钟）。从本轮结束或恢复会话起计时。新消息会中断等待或正在进行的空闲压缩。填 0 立即检查。"),
+					field("pressureThreshold","高压压缩阈值",24000,10000000,1000,"token","达到后改用较短的等待时间。两档都跳过可整理原文不够多的情况。"),
+					delayField("pressureDelayMs","高压空闲等待","默认 10 秒，实际不超过常规等待。填 0 立即检查。"),
+					field("emergencyPercent","发前强制压缩比例",10,100,1,"%","预估输入达到有效窗口的这一比例时，发出请求前先尝试压缩，不等空闲。预留回复或摘要空间不足时会更早触发。"),
+					h("p", { className:"fs-caption" }, "窗口较小时，常规阈值最多为强制线的 80%，高压阈值最多为强制线的 90%。模型回退时按实际窗口重算。"),
+					state.limits && !count ? h("p", { className:"fs-caption" },
+						"按已保存的 " + state.limits.size + " token 上限估算，常规 " + state.limits.idleThreshold +
+						"、高压 " + state.limits.pressureThreshold + "、发前强制 " + state.limits.threshold + " token。") : null,
+					field("retainTokens","保留近期原文",4096,96000,1000,"token","空闲压缩的目标值，通常至少留 3 轮，按话题回忆生效时至少 6 轮。紧急压缩可少留。"),
 					field("summaryTokens","API 摘要输出上限",2048,8192,1024,"token","空闲压缩按此值预留摘要空间。ChatGPT 订阅请求不传此上限。摘要不完整时保留原文。")) : null,
 				visible.has("room") ? Group(section("room"),
 					Row({ title: "提醒写入权限", hint: "房间语音仅设置单次 QQ 提醒，需启用 QQ 私聊、配置主人 QQ 并解除暂停。Web 和桌宠可以设置本地日程，到点在 DSH 主会话查看。",

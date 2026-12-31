@@ -137,7 +137,74 @@ window.__ModuleLoader__.load({
 					h("span", { role: "status" }, notice)));
 		}
 
-		function Detail({ ui, api, row, base, close, previous, next, toggle, busy, notice }) {
+		const replyScope = "同一次回传的预览、配文和关联短期记录会一起清除。会话保留空白占位。";
+		const outside = "不会撤回 QQ 消息，也不会清理下载文件、外部服务或备份。";
+		function replyReceipt(result) {
+			if (!result.linked) return "未找到可核验的本机会话关联，会话内容已保留。";
+			return "已清理 " + result.messages + " 条关联消息和 " + result.previews + " 张预览。" +
+				(result.retained ? "另有 " + result.retained + " 张预览仍有引用或无法确认独占，文件已保留。" : "") +
+				"已打开的会话请刷新。";
+		}
+
+		function Replies({ ui, api }) {
+			const { h, Button, Muted, Empty, localTime } = ui;
+			const [confirm, modal] = ui.useConfirm();
+			const [open, setOpen] = react.useState(false);
+			const [version, refresh] = react.useState(0);
+			const [page, set] = react.useState(null);
+			const [busy, setBusy] = react.useState(false);
+			const [error, setError] = react.useState("");
+			const [receipt, setReceipt] = react.useState("");
+			react.useEffect(() => {
+				if (!open) return;
+				let current = true;
+				void api("GET", "/album/replies").then(next => { if (current) set(next); });
+				return () => { current = false; };
+			}, [api, version, open]);
+			const reload = () => { set(null); setError(""); refresh(n => n + 1); };
+			const label = item => localTime(item.at, "full") + " · " + item.count + " 张预览";
+			async function remove(item) {
+				if (busy || !await confirm({ danger: true, title: "永久删除这次绘图回传？", confirmLabel: "确认删除回传",
+					description: label(item) + "。" + replyScope + "保留相册照片和画史。" + outside })) return;
+				setBusy(true);
+				setReceipt("");
+				const result = await api("POST", "/album/replies/delete", { id: item.id, confirm: true });
+				setBusy(false);
+				if (!result?.ok) return setError(result?.error || "回传记录清理失败，请刷新后重试");
+				setReceipt(replyReceipt(result));
+				reload();
+			}
+			return h("details", { onToggle: e => { setOpen(e.currentTarget.open); set(null); setError(""); } },
+				h("summary", null, "本机会话 · 绘图回传"),
+				Muted("即使没有保存照片或已经删掉原图，也可以单独清理本机的回传消息。"),
+				Button({ disabled: busy, onClick: reload }, "刷新回传"),
+				receipt && h("div", { role: "status" }, receipt),
+				error && h("div", { role: "alert", className: "fs-notice" }, error),
+				open && (!page ? Empty("正在读取回传…") : !page.ok ? Empty(page.error || "无法读取绘图回传") :
+					!page.items.length ? Empty("暂无可清理的绘图回传") :
+					page.items.map(item => h("div", { key: item.id, className: "fs-album-bar", style: { marginBlock: 10 } },
+						h("div", { style: { flex: "1 1 180px", minWidth: 0, overflowWrap: "anywhere" } },
+							Muted(label(item)), h("div", null, item.caption || "无配文")),
+						Button({ variant: "danger", disabled: busy, onClick: () => remove(item) }, "删除回传")))), modal);
+		}
+
+		function DeletePhoto({ ui, busy, remove }) {
+			const { h, Button, Muted } = ui;
+			const [scope, setScope] = react.useState("");
+			if (!scope) return Button({ variant: "danger", disabled: busy, onClick: () => setScope("album") }, "删除照片");
+			return h("div", { role: "group", "aria-label": "删除范围", style: { display: "grid", gap: 8, marginTop: 8 } },
+				h("strong", null, "永久删除这张照片？"),
+				h("span", null, "将删除原图、创作记录、配文、画史、评价、收藏和相框副本。此操作不可撤销。"),
+				h("label", null, h("input", { type: "checkbox", checked: scope === "all", disabled: busy,
+					onChange: e => setScope(e.target.checked ? "all" : "album") }), " 同时清理本机会话中关联的消息和预览"),
+				scope === "all" && Muted(replyScope + "同批其他相册原图保留。未找到关联时，保留会话内容，仍会删除这张照片。"),
+				Muted(outside),
+				h("div", { className: "fs-album-actions" },
+					Button({ disabled: busy, onClick: () => setScope("") }, "取消删除"),
+					Button({ variant: "danger", disabled: busy, onClick: () => remove(scope) }, "确认永久删除")));
+		}
+
+		function Detail({ ui, api, row, base, close, previous, next, toggle, remove, busy, notice }) {
 			const { h, Button, Empty } = ui;
 			const dialog = react.useRef(null);
 			const [state, set] = react.useState(null);
@@ -160,12 +227,12 @@ window.__ModuleLoader__.load({
 			return h("dialog", { className: "fs-album-dialog", "aria-label": "照片详情", ref: dialog,
 				onCancel: e => { e.preventDefault(); close(); },
 				onClick: e => { if (e.target === dialog.current) close(); },
-				onKeyDown: e => { if (e.target?.matches?.("textarea,select")) return; if (e.key === "ArrowLeft") previous?.(); if (e.key === "ArrowRight") next?.(); } },
+				onKeyDown: e => { if (busy || e.target?.matches?.("textarea,select,input")) return; if (e.key === "ArrowLeft") previous?.(); if (e.key === "ArrowRight") next?.(); } },
 				h("article", null,
 					h("header", { className: "fs-album-bar" }, h("strong", null, title),
 						h("div", { className: "fs-album-actions" },
-							Button({ disabled: !previous, onClick: previous }, "上一张"),
-							Button({ disabled: !next, onClick: next }, "下一张"),
+							Button({ disabled: busy || !previous, onClick: previous }, "上一张"),
+							Button({ disabled: busy || !next, onClick: next }, "下一张"),
 							Button({ onClick: close }, "关闭"))),
 					h(Picture, { key: row.id, ui, title, src }),
 					h("div", null, notice,
@@ -186,7 +253,9 @@ window.__ModuleLoader__.load({
 						item && h(Feedback, { key: row.id, item, ui, api }),
 						h("div", { className: "fs-album-actions" },
 							Button({ disabled: busy, onClick: () => toggle(row) }, row.favorite ? "取消收藏" : "收藏"),
-							h("a", { className: "fs-btn", href: src + "&download=1", download: "", referrerPolicy: "no-referrer" }, "下载原图")))));
+							h("a", { className: "fs-btn", href: src + "&download=1", download: "", referrerPolicy: "no-referrer" }, "下载原图"),
+							item && data.revision && h(DeletePhoto, { key: row.id, ui, busy,
+								remove: scope => remove({ id: row.id, revision: data.revision, scope, confirm: true }) })))));
 		}
 
 		function AlbumPane({ api, apiBase, ui, jump, notify }) {
@@ -194,6 +263,7 @@ window.__ModuleLoader__.load({
 			const [data, setData] = react.useState(null);
 			const [query, setQuery] = react.useState(initial);
 			const [error, setError] = react.useState("");
+			const [receipt, setReceipt] = react.useState("");
 			const [busy, setBusy] = react.useState(false);
 			const [selected, select] = react.useState("");
 			const request = react.useRef(0);
@@ -222,13 +292,19 @@ window.__ModuleLoader__.load({
 			async function save(action, body) {
 				if (busy) return;
 				const id = ++request.current;
+				setReceipt("");
 				setBusy(true);
 				const result = await api("POST", "/album/" + action, body);
 				if (id !== request.current) return;
 				setBusy(false);
 				if (!result?.ok) { setError(result?.error || "相册保存失败"); return; }
 				setError("");
-				if (action === "frame") {
+				if (action === "delete") {
+					select("");
+					setData(null);
+					setReceipt("已删除照片和相册记录。" + (body.scope === "album" ? "已保留本机会话。" : replyReceipt(result)));
+					await load(query);
+				} else if (action === "frame") {
 					setData(prev => ({ ...prev, frame: result.frame }));
 					notify?.(result.frame.enabled ? "已保存房间相框设置" : "已关闭收藏轮播");
 				} else if (query.favorite && !body.favorite) {
@@ -240,9 +316,9 @@ window.__ModuleLoader__.load({
 				}
 			}
 
-			const refresh = () => load(query);
-			const notice = error && h("div", { role: "alert", className: "fs-notice" },
-				error, Button({ disabled: busy, onClick: refresh }, "刷新"));
+			const refresh = () => { select(""); return load(query); };
+			const notice = (error || receipt) && h("div", { role: error ? "alert" : "status", className: error ? "fs-notice" : undefined },
+				receipt, error, error && Button({ disabled: busy, onClick: refresh }, "刷新"));
 			if (!data) return notice || Empty("正在读取私人相册…");
 			if (!data.mounted) return h("div", { className: "fs-album" }, Empty("私人相册需要启用角色绘图插件。"),
 				jump && Button({ onClick: () => jump("draw") }, "前往绘图设置"));
@@ -273,12 +349,14 @@ window.__ModuleLoader__.load({
 				h(Filters, { ui, value: query, options: data.options, busy, apply: load }),
 				h(Frame, { ui, frame: data.frame, busy, key: data.frame.intervalSeconds,
 					save: (enabled, intervalSeconds) => save("frame", { enabled, intervalSeconds }) }),
+				h(Replies, { ui, api }),
 				data.items.length ? h(react.Fragment, null,
 					Muted("已显示 " + data.items.length + " / " + data.total + " 张"),
 					h("div", { className: "fs-album-grid" }, ...data.items.map(card)),
 					data.next && Button({ disabled: busy, onClick: () => load(query, data.next) }, "加载更多"))
 					: Empty(query.favorite ? "暂无符合条件的收藏" : "暂无符合条件的成图。生成的插画会自动归档。"),
-				current >= 0 && h(Detail, { ui, api, base, toggle, busy, notice, row: data.items[current], close: () => select(""),
+				current >= 0 && h(Detail, { ui, api, base, toggle, busy, notice: error ? notice : null,
+					remove: body => save("delete", body), row: data.items[current], close: () => select(""),
 					previous: current > 0 ? () => select(data.items[current - 1].id) : null,
 					next: current < data.items.length - 1 ? () => select(data.items[current + 1].id) : null }));
 		}

@@ -128,6 +128,17 @@ async function scan(paths, { root, records, exclude }) {
 // One shared, short-lived scan for a mounted instance and its parallel thumbnail
 // requests. No image bytes in this cache. Reads always revalidate the file.
 let last;
+export function invalidateCatalog() { last = undefined; }
+
+export function photoRevision(row) {
+	return hash(row.item.id + '\0' + row.stamp);
+}
+
+export function currentPhoto(paths, row) {
+	const source = roots(paths);
+	return Boolean(source && !source.exclude.has(row.file) && stamp(localStat(row.file)) === row.stamp);
+}
+
 export async function catalog(paths, { refresh = false } = {}) {
 	const source = roots(paths);
 	if (!source) return new Map();

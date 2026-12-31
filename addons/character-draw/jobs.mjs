@@ -35,6 +35,12 @@ export class DrawQueue {
 		if (!existsSync(file)) return;
 		const rows = JSON.parse(readFileSync(file, 'utf8'));
 		for (const batch of rows) {
+			// Pending originals live only in memory. A crash cannot authorize
+			// sending a draft, retaining it in the album, or buying another copy.
+			for (const item of batch.items) if (item.result?.awaitingReview) {
+				delete item.result;
+				item.interrupted = true;
+			}
 			if (batch.status === 'collecting') batch.status = 'cancelled';
 			if (batch.status === 'returning') batch.status = 'unknown';
 			if (batch.status === 'drawing') {
@@ -89,15 +95,15 @@ export class DrawQueue {
 		if (!batch) {
 			batch = { id: randomBytes(6).toString('hex'), at: this.now(), turn, binding, inputIds: [], status: 'collecting', items: [] };
 			this.#batches.push(batch);
-			this.#live.set(batch, { session, valid, tasks: [], controller: new AbortController() });
+			this.#live.set(batch, { session, valid, tasks: [], candidates: new Map(), controller: new AbortController() });
 		}
 		batch.inputIds = [...new Set([...batch.inputIds, ...inputIds])];
 		batch.items.push({ key });
-		this.#live.get(batch).tasks.push(run);
+		this.#live.get(batch).tasks.push({ index: batch.items.length - 1, run });
 		if (!this.#save()) return '绘图队列无法落盘，未提交。';
 		this.#schedule();
 		return '已受理后台绘图，批次 ' + batch.id + ' 第 ' + batch.items.length +
-			' 张。还没出图，本轮结束后开始。同一请求的其它图可现在提交。提交完先简短回话，不要等、轮询、重复画或调用 read_image。全部完成后系统会把预览交给你配文并自动回传。';
+			' 张。还没出图，本轮结束后开始。同一请求的其它图可现在提交。提交完先简短回话，不要等、轮询、重复画或调用 read_image。完成后先验收，再给通过的图片配文回传。';
 	}
 
 	// The tool ticket expires after its step. A successful turn commits the
@@ -123,6 +129,7 @@ export class DrawQueue {
 		const live = this.#live.get(batch);
 		this.#live.delete(batch);
 		batch.status = status;
+		for (const item of batch.items) if (item.result?.awaitingReview) delete item.result;
 		live?.controller.abort();
 		this.#save();
 	}
@@ -149,7 +156,7 @@ export class DrawQueue {
 			return '已停止批次 ' + batch.id + ' 的等待和回传。已提交给绘图服务的请求仍可能计费。';
 		}
 		return matches.slice(-6).map(b => b.id + ' ' + labels[b.status] + '，已生成 ' +
-			b.items.filter(i => i.result).length + '/' + b.items.length + ' 张').join('\n') || '没有匹配的绘图批次。';
+			b.items.filter(i => i.result || i.sentOnly).length + '/' + b.items.length + ' 张').join('\n') || '没有匹配的绘图批次。';
 	}
 
 	#pump() {
@@ -163,10 +170,9 @@ export class DrawQueue {
 			if (!this.allowed(batch.binding)) { this.#cancel(batch); continue; }
 			if (batch.status === 'drawing') {
 				while (live.tasks.length && this.#running < 2) {
-					const item = batch.items[batch.items.length - live.tasks.length];
-					const run = live.tasks.shift();
+					const task = live.tasks.shift();
 					this.#running++;
-					void this.#run(batch, item, run, live.controller.signal);
+					void this.#run(batch, task, live);
 				}
 			} else if (batch.status === 'ready' && !this.#returning) {
 				this.#returning = true;
@@ -176,14 +182,19 @@ export class DrawQueue {
 		if (this.#live.size) this.#schedule();
 	}
 
-	async #run(batch, item, run, signal) {
+	async #run(batch, { index, run, fix }, live) {
+		const item = batch.items[index];
+		const { signal } = live.controller;
 		const valid = () => !signal.aborted && this.allowed(batch.binding);
 		try {
 			if (!valid()) return this.#cancel(batch);
-			const result = await run(signal, valid);
+			const result = await run(signal, valid, fix);
 			if (signal.aborted) return;
-			item.result = result;
-			if (!item.result) item.failed = true;
+			if (typeof result?.publish === 'function') {
+				live.candidates.set(index, { result, run });
+				item.result = { awaitingReview: true };
+			} else if (result) item.result = result;
+			else item.failed = true;
 		} catch {
 			item.failed = true;
 			if (!signal.aborted) this.log('warn', '[character-draw] 后台单图未完成，保留同批其他结果。');
@@ -201,6 +212,7 @@ export class DrawQueue {
 	}
 
 	async #deliver(batch, signal) {
+		const live = this.#live.get(batch);
 		try {
 			const status = await this.deliver(batch, signal, () => {
 				if (signal.aborted || !this.allowed(batch.binding)) return false;
@@ -208,8 +220,36 @@ export class DrawQueue {
 				// cannot safely distinguish an unseen result from a sent one.
 				batch.status = 'returning';
 				return this.#save();
-			});
+			}, live.candidates);
 			if (!this.#live.has(batch) || (status === 'busy' && batch.status === 'ready')) return;
+			if (batch.status === 'returning' && !batch.redrawn && status?.redo?.size &&
+				!signal.aborted && this.allowed(batch.binding) && this.now() - batch.at < MAX_AGE) {
+				// Every replacement competes for the same two worker slots.
+				// Only the live task has the authorized reference images and route.
+				for (const [index, fix] of status.redo) {
+					const candidate = live.candidates.get(index);
+					if (!candidate?.result.canRedo) continue;
+					live.tasks.push({ index, run: candidate.run, fix });
+					live.candidates.delete(index);
+					delete batch.items[index].result;
+				}
+				if (live.tasks.length) {
+					// A second review cannot revive discarded images or override
+					// the first decision to send an original without archiving it.
+					for (const [index, candidate] of live.candidates) {
+						if (status.keep?.has(index)) candidate.result.sendOnly = !status.keep.get(index);
+						else {
+							live.candidates.delete(index);
+							delete batch.items[index].result;
+							batch.items[index].failed = true;
+						}
+					}
+					batch.redrawn = true;
+					batch.status = 'drawing';
+					if (this.#save()) this.#schedule(0);
+					return;
+				}
+			}
 			batch.status = status && !pending.has(status) && Object.hasOwn(labels, status) ? status : 'unknown';
 		} catch {
 			if (!this.#live.has(batch)) return;
@@ -217,11 +257,36 @@ export class DrawQueue {
 			this.log('warn', '[character-draw] 验图回传未确认，请检查任务状态。');
 		} finally {
 			this.#returning = false;
-			if (this.#live.has(batch) && batch.status !== 'ready') {
+			if (this.#live.has(batch) && batch.status !== 'ready' && batch.status !== 'drawing') {
+				for (const item of batch.items) if (item.result?.awaitingReview) delete item.result;
 				this.#live.delete(batch);
 				this.#save();
 			}
 		}
+	}
+
+	// Keep the deduplication key, never resurrect a deleted file on the
+	// next ledger write, and leave the other items in a batch untouched.
+	forgetPhoto(relPath, sha256, { checkOnly = false } = {}) {
+		const matches = [], removed = new Map();
+		if (!relPath || !sha256) return matches;
+		for (const batch of this.#batches) {
+			for (const [index, item] of batch.items.entries()) {
+				if (item.result?.relPath !== relPath || item.result?.sha256 !== sha256) continue;
+				if (pending.has(batch.status)) throw Object.assign(new Error('图片正在验收或发送，请稍后重试。'), { status: 409 });
+				matches.push({ id: batch.id, sessionId: batch.binding.sessionId, index, count: batch.items.length });
+				removed.set(item, item.result);
+			}
+		}
+		if (!checkOnly && removed.size) {
+			for (const item of removed.keys()) delete item.result;
+			try { this.#persist(); }
+			catch (error) {
+				for (const [item, result] of removed) item.result = result;
+				throw error;
+			}
+		}
+		return matches;
 	}
 
 	close() {

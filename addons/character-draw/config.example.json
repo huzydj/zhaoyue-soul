@@ -1,6 +1,7 @@
 {
   "characterName": "小汐",
   "enginePolicy": "panel",
+  "autoRedraw": true,
   "promptMode": "concise",
   "creativeGuide": { "aesthetic": "", "outfit": "", "composition": "", "avoid": "" },
   "refImage": "",

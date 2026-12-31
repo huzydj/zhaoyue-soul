@@ -163,6 +163,8 @@ export function projectDeliveryReceipts(messages, session, pending) {
 export function projectHistory(messages, session, turn, prefs, {
   focused = useFocusedHistory(prefs, session.requestHeader?.()?.config), retainImages, liveWindow = false,
 } = {}) {
+  if (messages.some(m => m.source?.kind === 'draw-erased'))
+    messages = messages.filter(m => m.source?.kind !== 'draw-erased');
   messages = projectDeliveryReceipts(messages, session);
   if (!prefs.compactHistoryHints && !prefs.imageTurns) return messages;
   const keep = prefs.imageTurns;
@@ -267,12 +269,12 @@ export function idleWindow(session, measurement, prefs) {
   if (cut < 0 || !nodes[cut+1]?.tokens) return null;
   // totalTokens includes tools, the system prompt and the provider's last
   // measured baseline. None of those can be removed by a new checkpoint.
-  if (focused) {
-    let removable = 0;
-    const start = session.eventAt(nodes[0].seq).type === 'system/message' ? 1 : 0;
-    for (let i = start; i <= cut; i++) removable += nodes[i].tokens;
-    if (removable <= prefs.summaryTokens) return null;
-  }
+  let removable = 0;
+  const start = session.eventAt(nodes[0].seq).type === 'system/message' ? 1 : 0;
+  for (let i = start; i <= cut; i++) removable += nodes[i].tokens;
+  // A checkpoint also carries formatting and metadata. Do not spend a
+  // whole model call just to free a handful of estimated tokens.
+  if (removable < prefs.summaryTokens + 512) return null;
   // DSH 0.4 compactNow no longer takes a retention budget. Pass the
   // complete-turn boundary too, and never split a call from its result.
   const through = nodes[cut].seq;
@@ -286,7 +288,7 @@ export function idleWindow(session, measurement, prefs) {
     const e = session.eventAt(nodes[i].seq);
     if (e.type !== 'assistant/message') continue;
     for (const b of e.data.message.content) {
-      if (b.type === 'reasoning') chars += Array.from(b.text).length;
+      if (b.type === 'reasoning' && typeof b.text === 'string') chars += Array.from(b.text).length;
       if (chars >= prefs.reasoningChars) return window;
     }
   }

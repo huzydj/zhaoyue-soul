@@ -3,7 +3,7 @@
 import { behaviorConfig } from '../behavior.js';
 import { activeOwner, ownerApi, ownerBrainStatus } from './owner.js';
 import { casualStatusSnapshot } from '../casual-proactive.js';
-import { readConversation } from '../conversation-settings.js';
+import { compactionBudget, readConversation } from '../conversation-settings.js';
 import { qqReminderAddress } from '../reminder-targets.js';
 import { readVecMeta } from '../storage/vector-meta.js';
 import { growthActivity, growthConfig, growthState } from '../growth.js';
@@ -31,7 +31,10 @@ function modelSummary(cfg, gateway, subscription, now, router) {
 	const base = ownerApi(cfg, gateway, router);
 	const brain = readOwnerBrain(cfg);
 	const route = subscriptionApi(base, brain.fallbackApi);
-	const { compactToolPrompts, compactHistoryHints, focusedOwnerHistory, idleThreshold, retainTokens } = readConversation(cfg);
+	const prefs = readConversation(cfg);
+	const { compactToolPrompts, compactHistoryHints, focusedOwnerHistory, retainTokens,
+		contextLimit, idleDelayMs, emergencyPercent } = prefs;
+	const { idleThreshold, pressureThreshold, pressureDelayMs, threshold } = compactionBudget(prefs);
 	const sub = subscription();
 	return {
 		ownerBrain: { ...brain, ...ownerBrainStatus(gateway) },
@@ -39,7 +42,8 @@ function modelSummary(cfg, gateway, subscription, now, router) {
 		subscriptionSelected: !!route && (route.provider === 'openai' || !!sub.preference?.model),
 		connected: sub.connected === true, enabled: sub.enabled === true, catalog: sub.modelReady === true,
 		cooldownUntil: count(sub.cooldownUntil) > now ? sub.cooldownUntil : null,
-		weeklyPercent: count(sub.weeklyPercent), compactToolPrompts, compactHistoryHints, focusedOwnerHistory, idleThreshold, retainTokens
+		weeklyPercent: count(sub.weeklyPercent), compactToolPrompts, compactHistoryHints, focusedOwnerHistory, retainTokens,
+		contextLimit, idleThreshold, idleDelayMs, pressureThreshold, pressureDelayMs, emergencyPercent, emergencyThreshold: count(threshold)
 	};
 }
 

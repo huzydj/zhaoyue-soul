@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, statSync, readFileSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as tick } from 'node:timers/promises';
-import { conversationPatch, readConversation, reminderTimeHint, conversationDefaults } from '../lib/conversation-settings.js';
+import { compactionBudget, conversationPatch, readConversation, reminderTimeHint, conversationDefaults } from '../lib/conversation-settings.js';
 import { readConfigFile, saveConfigFile } from '../lib/index.js';
 import { handleSettingsRoute } from '../lib/panel/routes/settings.js';
 import { LlmRouter } from '../lib/llm.js';
@@ -40,6 +40,16 @@ function fixture(t, conversation) {
 	return {call,getConfig,file,llmRouter};
 }
 
+test('compaction limits reserve room for outputs and never enlarge the cheaper or smaller fallback', () => {
+	const prefs = {...conversationDefaults, contextLimit:100000};
+	assert.deepEqual(compactionBudget(prefs, 1000000), {size:100000,threshold:80000,reply:8192,
+		idleThreshold:64000,pressureThreshold:72000,pressureDelayMs:10000});
+	assert.deepEqual(compactionBudget(prefs,32768), {size:32768,threshold:24576,reply:8192,
+		idleThreshold:19660,pressureThreshold:22118,pressureDelayMs:10000});
+	assert.equal(compactionBudget(prefs,1000000,32768).threshold,67232);
+	assert.equal(compactionBudget({...prefs, idleDelayMs:0}).pressureDelayMs,0);
+});
+
 test('settings round trip is same-origin, projected and atomic with stale edit detection',async t=>{
 	const {call,file,getConfig} = fixture(t);
 	writeFileSync(file + '.tmp','other writer');
@@ -47,7 +57,17 @@ test('settings round trip is same-origin, projected and atomic with stale edit d
 	assert.equal(view.voiceWriteEnabled,true);
 	assert.equal(view.qqReminderReady,false);
 	assert.deepEqual(view.values,conversationDefaults);
-	assert.equal(Object.keys(view.values).length,20);
+	assert.equal(Object.keys(view.values).length,25);
+	assert.equal(view.values.contextLimit,0);
+	assert.equal(view.values.idleDelayMs,900000);
+	assert.equal(view.values.pressureDelayMs,10000);
+	assert.equal(view.values.idleThreshold,64000);
+	assert.equal(view.values.pressureThreshold,128000);
+	assert.equal(view.values.emergencyPercent,80);
+	assert.equal(view.values.reasoningChars,0);
+	assert.equal(view.limits,null);
+	assert.equal(readConversation({conversation:{reasoningChars:24000}}).reasoningChars,24000);
+	assert.equal(readConversation({conversation:{idleThreshold:192000}}).idleThreshold,192000);
 	assert.equal(view.values.focusedOwnerHistory,false);
 	assert.equal(view.values.focusedModels,'');
 	assert.equal(conversationPatch({}, {idleThreshold:24000}).conversation.idleThreshold,24000);
@@ -59,17 +79,26 @@ test('settings round trip is same-origin, projected and atomic with stale edit d
 	assert.equal((await call('/conversation/config',{changes:{replyTokens:4096}},false)).status,403);
 	for (const changes of [{}, {idleThreshold:'99999'}, {morning:'13:00'}, {evening:'17:59'}, {noon:'09:99'},
 		{correctionTone:'system prompt'}, {summaryEffort:'high'}, {summaryFallback:true}, {replyTokens:1234.5}, {allowVoiceScheduleWrite:false},
+		{emergencyPercent:9}, {emergencyPercent:101}, {pressureDelayMs:86400001}, {pressureDelayMs:-1},
+		{pressureThreshold:60000}, {pressureThreshold:10000001}, {contextLimit:-1}, {contextLimit:10000001}, {contextLimit:26384}, {idleDelayMs:-1}, {idleDelayMs:86400001},
 		{imageTurns:-1}, {reasoningChars:256001}, {compactToolPrompts:1}, {compactHistoryHints:'on'}, {focusedOwnerHistory:'true'}, {idleThreshold:23999},
 		{batchMs:3000,batchMaxMs:2000}, {replyWindowMinutes:0}, {followUpSmart:1}, {idleThreshold:32000,retainTokens:24000,correctionTone:'playful'}, JSON.parse('{"__proto__":true}')]) {
 		assert.equal((await call('/conversation/config',{changes})).ok,false);
 	}
 	assert.equal(getConfig().conversation,undefined);
-	const changes = {correctionTone:'playful',replyTokens:4096,idleThreshold:68000,
+	const changes = {correctionTone:'playful',replyTokens:4096,idleThreshold:68000,contextLimit:100000,idleDelayMs:300000,pressureDelayMs:30000,pressureThreshold:88000,emergencyPercent:77,
 		imageTurns:0, reasoningChars:0, compactToolPrompts:false, compactHistoryHints:false, focusedOwnerHistory:true, focusedModels:'openai/gpt-6.2-sol, chatgpt-siwc/gpt-6.3-astra',
 		retainTokens:13000,summaryTokens:3072,morning:'08:16',evening:'19:30',batchMaxMs:9000,adaptiveBatch:false,replyWindowMinutes:6,followUpSmart:true};
 	const saved = await call('/conversation/config',{changes,expected:view.values});
 	assert.deepEqual(saved.values,{...view.values,...changes});
 	const parsed=readConfigFile(file).value;
+	assert.equal(parsed.conversation.contextLimit,100000);
+	assert.equal(parsed.conversation.idleDelayMs,300000);
+	assert.equal(parsed.conversation.pressureDelayMs,30000);
+	assert.equal(parsed.conversation.pressureThreshold,88000);
+	assert.equal(parsed.conversation.emergencyPercent,77);
+	assert.deepEqual(saved.limits,compactionBudget(saved.values));
+	assert.deepEqual(saved.limits,{size:100000,threshold:77000,reply:4096,idleThreshold:61600,pressureThreshold:69300,pressureDelayMs:30000});
 	assert.deepEqual(parsed.conversation.focusedModels,['openai/gpt-6.2-sol','chatgpt-siwc/gpt-6.3-astra']);
 	assert.equal(readFileSync(file + '.tmp','utf8'),'other writer');
 	assert.equal(parsed.qq.other,'hidden');
@@ -200,8 +229,8 @@ test('the native profile entry exposes the Web engine with companion compaction 
 });
 
 test('idle maintenance reads threshold and recent tail from the same saved revision',async t=>{
-	t.mock.timers.enable({apis:['setTimeout']});
-	const hooks={}, calls=[], config={ownerBrain:{route:'api'},conversation:{idleThreshold:96000,retainTokens:24000}};
+	t.mock.timers.enable({apis:['setTimeout','Date']});
+	const hooks={}, calls=[], config={ownerBrain:{route:'api'},conversation:{idleThreshold:96000,idleDelayMs:1200,retainTokens:24000}};
 	const row={id:1,status:'active',channel_id:'private:fixture',session_id:'fixture'};
 	const gateway={getConfig:()=>config, chatForSession:()=>row, isOurSession:id=>id===row.session_id,
 		isMasterChannel:()=>true, masterQq:()=> 'fixture', qqConfig:()=>({enabled:true}),
@@ -221,7 +250,7 @@ test('idle maintenance reads threshold and recent tail from the same saved revis
 	t.mock.timers.tick(1350);
 	await tick();
 	assert.deepEqual(calls,[]);
-	config.conversation={idleThreshold:64000,retainTokens:14000};
+	config.conversation={idleThreshold:64000,idleDelayMs:1200,retainTokens:14000};
 	idle();
 	t.mock.timers.tick(1350);
 	await tick();

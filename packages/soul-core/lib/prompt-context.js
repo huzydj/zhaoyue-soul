@@ -273,7 +273,7 @@ export function createPromptContext(deps) {
 			const cli = extensions.toolForRole('cli');
 			const instructions = [
 				'[重活外包] 以本轮权限为准。使用 Open Terminal 必须指定授权主机。允许委派时可用 subagent 查日志、查路线或深度抓取网页，不得绕过权限。',
-				draw && `本轮有 ${draw.name} 时，角色插画和日常发照用 ${draw.name}。后台已受理就先回话，不等图、不重复下单。回传时看所附预览，只写配文，系统按顺序发图。仅在同步拿到成图路径时先用 read_image 验收再发。`,
+				draw && `本轮有 ${draw.name} 时，角色插画和日常发照用 ${draw.name}。后台已受理就先回话，不等图、不重复下单。主人只要发图不存相册，QQ 后台绘图逐张设 save_to_album=false，其他方式先说明不支持。回传时看所附预览，按要求逐张验收，再给合格图配文。仅在同步拿到成图路径时先用 read_image 验收再发。`,
 				cli && `主人委托项目开发、审查代码或点名 CLI 时用 ${cli.name}，默认只读，主人明确要改才开写。派一次，拿到任务号再说已派，等结果回来用自己的话说。`,
 				'视频已排队就等分镜，别再派工。'
 			];
@@ -360,7 +360,7 @@ export function createPromptContext(deps) {
 		if (caller?.drawReply) {
 			// No new recall, reminders, sticker selection or other channel inputs
 			// while composing a caption for this already requested batch.
-			lines.push('[本轮投递] QQ 绘图回传。只看本批预览，写一段自然的纯文字配文。系统按原顺序附上成功的原图，不写图片链接、路径或语音标记。失败的图如实说明，别猜画面。');
+			lines.push('[本轮投递] QQ 绘图回传。只看本批预览，按本轮要求先逐张验收，再为要发送的图配文。系统按原顺序附上通过的原图，不写图片链接、路径或语音标记。失败的图如实说明，别猜画面。');
 			return lines.join('\n');
 		}
 		if (session === undefined) return lines.join('\n');

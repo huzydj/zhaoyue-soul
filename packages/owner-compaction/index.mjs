@@ -8,6 +8,7 @@ import {
   projectCompanionSearch, qqTimingFor, readConversation, readOwnerBrain, siwcChoice, siwcSummaryAvailable, subscriptionBase,
   solCacheAvailable, stableQuestions, streamOwnerSummary, useFocusedHistory,
 } from '@zhaoyue-soul/core/compaction';
+import { compactionBudget } from '@zhaoyue-soul/core/conversation';
 import { idleWindow, projectHistory, projectDeliveryReceipts } from './history.mjs';
 import { liveHistory, retireQqDrafts } from './live-history.mjs';
 import { documentHistory, summaryMessages } from './document-history.mjs';
@@ -28,8 +29,28 @@ const settings = (gateway) => readConversation(gateway?.getConfig?.());
 const pruneTriggerTokens = 16_000;
 const oversizedResultChars = 4_000;
 const defaultKeepRecentTurns = 1;
-const emergencyThresholdRatio = 0.8;
+const emergencyThresholdRatio = conversationDefaults.emergencyPercent / 100;
 const { retainTokens, summaryTokens: maxTokens } = conversationDefaults;
+
+function checkWindow({ size, reply }, used) {
+  if (used + reply > size)
+    throw new LlmError(`主会话预计输入 ${used} token，预留回复 ${reply}，超过上下文上限 ${size}。请缩短输入、手动 /compact 或调整上限。`, 'OWNER_CONTEXT_LIMIT');
+}
+
+// DSH measures the durable surface (including tools and its provider usage
+// baseline). A temporary visual message may be added after that measurement.
+function extraInput(scope, request, messages) {
+  if (request.messages === messages) return 0;
+  const original = new Map(request.messages.map(m => [m.id, m]));
+  let extra = 0;
+  for (const message of messages) {
+    const before = original.get(message.id);
+    if (message === before) continue;
+    extra += Math.max(0, scope.tokenMeter.estimateMessage(message) -
+      (before ? scope.tokenMeter.estimateMessage(before) : 0));
+  }
+  return extra;
+}
 export function ownerRequestBudget(config, gateway, previousLimit, catalogDefault) {
   if (config.provider === 'chatgpt-siwc') {
     const { maxTokens, temperature, stop, ...supported } = config;
@@ -40,7 +61,6 @@ export function ownerRequestBudget(config, gateway, previousLimit, catalogDefaul
   return { ...config, maxTokens: settings(gateway).replyTokens };
 }
 const retryDelay = 5 * 60_000;
-const settleDelay = 1200;
 const idleSummaryTimeout = 5 * 60_000;
 
 export const COMPANION_COMPACTION_INSTRUCTION = `请把上面的长期陪伴聊天整理成一份聊天交接记录，让接下来和主人说话时能接得自然，也记得该记住的事。
@@ -215,10 +235,28 @@ function summaryRoute(gateway, agent, signal, native) {
   return { api, validate, route, ...(anchor ? { choice: { provider: subscription, ...siwcChoice(anchor) } } : {}) };
 }
 
-async function streamSummary(stream) {
+// DSH holds the session's compaction lock until summarize() settles. Some
+// adapters only notice abort on their next chunk. Drop that late result,
+// and let DSH close the transaction before waiting for the network.
+async function streamSummary(stream, idleSignal) {
+  if (!idleSignal) return collectSummary(stream);
+  const stopped = Promise.withResolvers();
+  const cancel = () => stopped.reject(new LlmError(idleSignal.reason?.name === 'TimeoutError'
+    ? '空闲摘要超时。' : '空闲摘要已取消。', 'SUMMARY_DEFERRED'));
+  if (idleSignal.aborted) { cancel(); return stopped.promise; }
+  idleSignal.addEventListener('abort', cancel, { once: true });
+  try {
+    return await Promise.race([collectSummary(stream, idleSignal), stopped.promise]);
+  } finally {
+    idleSignal.removeEventListener('abort', cancel);
+  }
+}
+
+async function collectSummary(stream, idleSignal) {
   const assembler = new BlockAssembler();
   let finished = false;
   for await (const chunk of stream) {
+    idleSignal?.throwIfAborted();
     assembler.push(chunk);
     if (chunk.type === 'finish') finished = true;
   }
@@ -244,22 +282,27 @@ export class CompanionCompactionEngine extends BasicCompactionEngine {
     }
   }
 
-  // The native pressure selector validates its budgets before measuring
-  // whether compaction is needed. Scale them per call on small local models,
-  // without mutating the policy shared with other sessions.
-  async compactPressure(agent, header, signal, switching) {
-    const context = agent.session.requestContext?.();
-    const size = context?.contextWindow;
-    if (size > 0 && size < maxTokens + 2 * retainTokens &&
-        context.provider === header.config.provider && context.model === header.config.model) {
-      const headroomTokens = Math.min(maxTokens, Math.floor(size / 3));
-      const config = { ...this.config, headroomTokens,
-        minSummaryTokens: Math.min(this.config.minSummaryTokens, Math.floor(headroomTokens / 2)),
-        retainTokens: Math.min(retainTokens, Math.floor((size - headroomTokens) / 2)) };
-      const scoped = Object.create(this, { config: { value: config } });
-      return super.compactPressure.call(scoped, agent, header, signal, switching);
-    }
-    return super.compactPressure(agent, header, signal, switching);
+  // The attempt may be a fallback with a different window. Reuse the
+  // native guarded pressure transaction, pricing against the prepared route
+  // instead of the previous header or a second, possibly stale, lookup.
+  async compactPrepared(agent, signal, header, prefs, { size, threshold, reply }, incoming, before) {
+    // Oversized past turns can exceed the entire tail budget. Let native
+    // selection reach the latest answer when the next request would fail.
+    // compactRange always protects the unfinished turn.
+    const urgent = before + incoming + reply > size;
+    const target = Math.max(1, (urgent ? size - reply : threshold) - incoming);
+    const headroomTokens = size - target;
+    const config = { ...this.config, headroomTokens, thresholdRatio: prefs.emergencyPercent / 100,
+      minSummaryTokens: Math.min(this.config.minSummaryTokens, Math.floor(headroomTokens / 2)),
+      retainTokens: urgent ? 0 : Math.min(prefs.retainTokens, Math.floor(target / 2)) };
+    const ctx = { tokenMeter: this.ctx.tokenMeter, logger: this.ctx.logger,
+      llm: { resolveModelInfo: () => ({ context: { contextWindow: size } }) } };
+    const scoped = Object.create(this, {
+      config: { value: config }, ctx: { value: ctx },
+      compactPressure: { value: BasicCompactionEngine.prototype.compactPressure },
+      compactRange: { value: this.compactRange.bind(this) },
+    });
+    return super.compactStepPressure.call(scoped, agent, header, signal);
   }
 
   // On DSH 0.4 compactRange is the common transaction entry for manual,
@@ -302,7 +345,8 @@ export class CompanionCompactionEngine extends BasicCompactionEngine {
     const pending = gateway?.delivery?.pendingDelivery?.(agent.session);
     if (pending && input.messages.some(m => pending.has(m.id))) throw deferred();
     const { api, validate, choice, route } = summaryRoute(gateway, agent, signal, native);
-    const prefs = this.idleWindows?.get(agent)?.prefs ?? settings(gateway);
+    const idle = this.idleWindows?.get(agent);
+    const prefs = idle?.prefs ?? settings(gateway);
     const focused = useFocusedHistory(prefs, choice ?? api);
     const instruction = focused
       ? COMPANION_COMPACTION_INSTRUCTION + '\n遇到容易听反的限定、否定或指代，按需在对应条目中摘录一至三句简短原话，标明说话人、时间和所指。只摘录确实出现的文字，保留仍成立的条件，旧说法已被纠正时标明已作废。不要重复展开无关往事，不摘录密钥或私人号码。'
@@ -322,7 +366,7 @@ export class CompanionCompactionEngine extends BasicCompactionEngine {
     if (choice) {
       options = { ...request, ...choice };
       try {
-        result = await streamSummary(streamOwnerSummary({ gateway, agent, options, validate }));
+        result = await streamSummary(streamOwnerSummary({ gateway, agent, options, validate }), idle && signal);
       } catch (error) {
         // Idle maintenance and /compact own no open turn. They must never
         // silently incur an API charge when the subscription is unavailable.
@@ -339,7 +383,7 @@ export class CompanionCompactionEngine extends BasicCompactionEngine {
         cause: choice ? 'summary' : route === 'acp' ? 'manual' : undefined,
       });
       try {
-        result = await streamSummary(this.ctx.llm.stream(options));
+        result = await streamSummary(this.ctx.llm.stream(options), idle && signal);
       } finally {
         const kind = result?.assembler.finish.kind;
         complete?.(signal.aborted || kind === 'aborted' ? 'cancelled' :
@@ -619,6 +663,41 @@ export function apply(ctx) {
       }
       const result = ownerRequestBudget(config, gateway, inherited, catalogDefault);
       state.appliedBudget = result !== config ? result.maxTokens : undefined;
+      const prefs = settings(gateway);
+      // Retries already have the claimed input in DSH. Keep only a price
+      // between pre-step and the prepared route, never a copy of the input.
+      const pending = state.pending;
+      state.pending = undefined;
+      const incoming = pending?.turn === event.turn && pending.step === event.step ? pending.tokens : 0;
+      plan.budget = async handle => {
+        const { turn } = event;
+        const budget = compactionBudget(prefs, handle.context?.contextWindow, handle.config.maxTokens);
+        // Reject a single impossible question before DSH admits it. Without
+        // a local ceiling leave the adapter's native overflow recovery intact.
+        if (prefs.contextLimit) checkWindow(budget, incoming);
+        if (header && Number.isFinite(budget.size) && primaryOwner(agent, bindingId) &&
+            readOwnerBrain(gateway.getConfig()).route !== 'acp') {
+          const proposed = { ...agent.session.requestHeader(), config: handle.config, adapterDefaults: handle.adapterDefaults };
+          const before = scope.tokenMeter.measure(agent.session, proposed).totalTokens;
+          const over = before + incoming + budget.reply > budget.size;
+          const first = state.lastEmergencyTurn !== turn;
+          // Allow a narrower fallback to rescue the request once. Repeated
+          // steps and retries on the same budget must not loop on a summary.
+          if (before + incoming >= budget.threshold && (first || (over && budget.size < state.lastWindow))) {
+            state.lastEmergencyTurn = turn;
+            state.lastWindow = budget.size;
+            const timing = qqTimingFor(signal);
+            timing?.mark('pressure');
+            await tryCompact(agent, 'emergency', before, () =>
+              engine.compactPrepared(agent, signal, proposed, prefs, budget, incoming, before));
+            timing?.mark('pressureEnd');
+          }
+          if (prefs.contextLimit && over)
+            checkWindow(budget, scope.tokenMeter.measure(agent.session, proposed).totalTokens + incoming);
+        }
+        if (prefs.contextLimit)
+          return (request, messages) => checkWindow(budget, pressure(agent) + extraInput(scope, request, messages));
+      };
       plan.history = historyProjection(scope, gateway, primaryOwner, event, bindingId);
       return result;
     }), 'owner-chat-compaction: bound owner response budget');
@@ -664,7 +743,7 @@ export function apply(ctx) {
       return false;
     }
 
-    async function maintainIdle(agent, state, signal, bindingId) {
+    async function maintainIdle(agent, state, signal, bindingId, since) {
       const canCompact = () => {
         if (signal.aborted || gateway.stopped || agent.status !== 'idle' || agent.inbox?.hasPending ||
             !completedSinceSummary(agent.session)) return false;
@@ -678,14 +757,14 @@ export function apply(ctx) {
       const measurement = scope.tokenMeter.measure(agent.session);
       const before = measurement.totalTokens;
       const prefs = settings(gateway);
-      const plan = idleWindow(agent.session, measurement, prefs);
+      const limits = compactionBudget(prefs, agent.session.requestContext?.()?.contextWindow,
+        agent.session.requestHeader()?.config.maxTokens);
+      const delay = before >= limits.pressureThreshold ? limits.pressureDelayMs : prefs.idleDelayMs;
+      if (before < limits.idleThreshold && !prefs.reasoningChars) return;
+      if (since + delay > Date.now()) return scheduleIdleCheck(agent, bindingId, since, delay);
+      const plan = idleWindow(agent.session, measurement, { ...prefs, idleThreshold: limits.idleThreshold });
       if (!plan) return;
       const window = { ...plan, prefs, generation: agent.session.surface.replaceGeneration };
-      // A completed turn during backoff must get its own check, even if the
-      // owner then goes quiet. Do not loop on a failed or partial summary.
-      const retryAt = state.nextRoutineAt;
-      if (retryAt > Date.now()) return scheduleIdleCheck(agent, bindingId, retryAt - Date.now());
-
       try {
         await gateway.soul?.flushBeforeCompaction?.(agent.id, { timeoutMs: 5000 });
       } catch (error) {
@@ -694,7 +773,8 @@ export function apply(ctx) {
       if (!canCompact()) return;
       state.nextRoutineAt = Date.now() + retryDelay;
       const budget = AbortSignal.any([signal, AbortSignal.timeout(idleSummaryTimeout)]);
-      await tryCompact(agent, 'after turn', before, () => engine.compactIdle(agent, budget, window), budget);
+      const changed = await tryCompact(agent, 'after turn', before, () => engine.compactIdle(agent, budget, window), budget);
+      if (changed && !signal.aborted) state.nextRoutineAt = undefined;
     }
 
     // Synchronous host settlement also fires for a terminal rewrite or silence.
@@ -737,20 +817,27 @@ export function apply(ctx) {
     const disposed = new AbortController();
     scope.effect(() => () => {
       disposed.abort();
-      for (const timer of timers.values()) clearTimeout(timer);
+      for (const { timer } of timers.values()) clearTimeout(timer);
       timers.clear();
     }, 'owner-chat-compaction: cancel pending idle checks');
     function cancelIdle({ agent }) {
-      clearTimeout(timers.get(agent));
+      clearTimeout(timers.get(agent)?.timer);
       timers.delete(agent);
       agents.get(agent)?.routineAbort?.abort();
     }
     scope.effect(() => scope.on('agent/inbox/inserted', cancelIdle), 'owner-chat-compaction: yield to new messages');
     scope.effect(() => scope.on('agent/disposed', cancelIdle), 'owner-chat-compaction: cancel released agent');
 
-    function scheduleIdleCheck(agent, bindingId, delay = settleDelay) {
+    function scheduleIdleCheck(agent, bindingId, since = Date.now(), delay) {
       if (disposed.signal.aborted) return;
-      clearTimeout(timers.get(agent));
+      clearTimeout(timers.get(agent)?.timer);
+      // A completed turn during backoff gets exactly one recheck. Changing
+      // the delay preserves both the original idle time and the backoff.
+      // Wait until the earliest possible check before measuring a long
+      // conversation. The regular tier then waits out the remaining time.
+      const prefs = settings(gateway);
+      delay ??= Math.min(prefs.idleDelayMs, prefs.pressureDelayMs);
+      const due = Math.max(since + delay, agents.get(agent)?.nextRoutineAt ?? 0);
       const timer = setTimeout(() => {
         timers.delete(agent);
         const state = stateFor(agent);
@@ -759,17 +846,22 @@ export function apply(ctx) {
         const controller = new AbortController();
         state.routineAbort = controller;
         const signal = AbortSignal.any([disposed.signal, controller.signal]);
-        void maintainIdle(agent, state, signal, bindingId)
+        void maintainIdle(agent, state, signal, bindingId, since)
           .catch((error) => {
             if (!signal.aborted) console.warn(`[owner-chat-compaction] idle maintenance ${error?.name ?? 'Error'}`);
           })
           .finally(() => {
             if (state.routineAbort === controller) state.routineAbort = undefined;
           });
-      }, delay);
-      timers.set(agent, timer);
+      }, Math.max(0, due - Date.now()));
+      timers.set(agent, { timer, bindingId, since });
       timer.unref();
     }
+
+    scope.effect(() => scope.on('fish-soul/idle-delay-changed', event => {
+      if (event.gateway !== gateway) return;
+      for (const [agent, { bindingId, since }] of timers) scheduleIdleCheck(agent, bindingId, since);
+    }), 'owner-chat-compaction: update pending idle deadlines');
 
     scope.effect(() => scope.on('agent/status', ({ agent, status }) => {
       if (status !== 'idle') return;
@@ -811,10 +903,12 @@ export function apply(ctx) {
       }, 'owner-chat-compaction: recover idle subscription owner');
     });
 
-    scope.effect(() => scope.on('agent/pre-step', async ({ agent, signal, turn }, next) => {
+    scope.effect(() => scope.on('agent/pre-step', async ({ agent, signal, turn, step }, next) => {
       const session = agent.session;
       if (signal.aborted) return next();
-      const bindingId = eligible(agent)?.id;
+      // A first request has no header yet. It still needs a ceiling check
+      // on its pending input before admission.
+      const bindingId = primaryOwner(agent)?.id;
       if (bindingId === undefined) return next();
       const state = stateFor(agent);
       if (state.lastPruneTurn !== turn && hasOpenTurn(session)) {
@@ -832,24 +926,12 @@ export function apply(ctx) {
           }
         }
       }
-      if (!signal.aborted && managed(agent, bindingId) && state.lastEmergencyTurn !== turn) {
-        const before = pressure(agent);
-        // The native engine prices the routed window and reserves the output cap in the request header.
-        const timing = qqTimingFor(signal);
-        timing?.mark('pressure');
-        const compacted = await tryCompact(agent, 'emergency', before, async () => {
-          try {
-            return await engine.compactIfNeeded(agent, 'pressure', signal);
-          } catch (error) {
-            state.lastEmergencyTurn = turn;
-            throw error;
-          }
-        });
-        timing?.mark('pressureEnd');
-        if (compacted) state.lastEmergencyTurn = turn;
-      }
-      return next();
-    }), 'owner-chat-compaction: pre-step pruning and emergency compaction');
-    console.info(`[owner-chat-compaction] pre-step pruning at ${pruneTriggerTokens}, idle compaction at ${settings(gateway).idleThreshold} tokens, emergency compaction at up to ${emergencyThresholdRatio * 100}% of the routed window`);
+      const decision = await next();
+      if (decision?.kind === 'enter') state.pending = { turn, step, tokens:
+        decision.messages.reduce((n, m) => n + scope.tokenMeter.estimateMessage(m), 0) };
+      return decision;
+    }), 'owner-chat-compaction: prune tools and price new input');
+    const prefs = settings(gateway);
+    console.info(`[owner-chat-compaction] pre-step pruning at ${pruneTriggerTokens}, idle targets ${prefs.idleThreshold}/${prefs.pressureThreshold}, emergency at up to ${prefs.emergencyPercent}% of the active window`);
   });
 }

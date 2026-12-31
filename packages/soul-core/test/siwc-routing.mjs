@@ -773,6 +773,76 @@ async function drawRoutingFixture(t) {
   return { ...f, draw, sent, images, content };
 }
 
+test('QQ drawing review confines approval, scene and preview to the authorized attempt', { timeout: 5000 }, async t => {
+  const { prepareReview } = await import('../../../addons/character-draw/review.mjs');
+  const { agent, gateway, state, expected, service, requests, sent, images } = await drawRoutingFixture(t);
+  service.catalog = [{ id: expected.model, imageInput: true }];
+  state.beforeReply = ({ messages }) => {
+    for (const b of messages.at(-1).content.filter(b => b.type === 'image'))
+      assert.match(gate.resolveCompanionImage(b.attachment, true), /^data:image\/jpeg/);
+  };
+  const binding = chatReplyBinding(gateway, agent.id, { channelId: owner });
+  const batch = { id: randomUUID(), binding, inputIds: ['paint'], items: [{ result: { awaitingReview: true } }] };
+  const signal = new AbortController().signal;
+  const publish = [];
+  const candidate = { bytes: images[0], brief: 'review-only-scene', canRedo: true,
+    relPath: '_generated/test.png', sha256: 'a'.repeat(64),
+    publish: async ({ drawRequestId, sessionId }) => publish.push([drawRequestId, sessionId]) };
+  const draw = async () => {
+    const outcome = await gateway.deliverDrawReply(batch, signal, () => true,
+      () => prepareReview(batch, new Map([[0, { result: candidate }]]), signal));
+    await agent.whenIdle();
+    return outcome;
+  };
+  state.reply = JSON.stringify({ decisions: [{ n: 1, action: 'redo', fix: 'keep the subject in frame' }], caption: '' });
+  assert.deepEqual([...(await draw()).redo], [[0, 'keep the subject in frame']]);
+  assert.equal(sent.length, 0);
+  assert.equal(publish.length, 0);
+  batch.redrawn = true;
+  state.reply = JSON.stringify({ decisions: [{ n: 1, action: 'save' }], caption: '红色的风筝' });
+  assert.equal(await draw(), 'sent');
+  assert.deepEqual(publish, [['draw-' + batch.id + '-retry', agent.id]]);
+  assert.deepEqual(sent.map(s => s.parts), [[{ type: 'text', data: { text: '红色的风筝' } },
+    { type: 'image', data: { file: 'base64://' + images[0].toString('base64') } }]]);
+  assert.deepEqual(requests.map(route), [expected, expected]);
+  for (const req of requests) {
+    const blocks = req.messages.at(-1).content;
+    assert.equal(blocks.filter(b => b.type === 'image').length, 1);
+    assert.match(JSON.stringify(blocks), /review-only-scene/);
+  }
+  const events = [...agent.session.surface.nodes].map(s => agent.session.eventAt(s));
+  assert.match(JSON.stringify(events), /红色的风筝/);
+  assert.doesNotMatch(JSON.stringify(events), /review-only-scene|decisions|keep the subject in frame|image\/jpeg/);
+});
+
+test('QQ drawing review reaches the SIWC wire once and keeps the next owner turn free of previews and control data', { timeout:15000 }, async t => {
+  const { prepareReview } = await import('../../../addons/character-draw/review.mjs');
+  const decision = JSON.stringify({ decisions: [{ n:1, action:'send' }], caption:'红风筝' });
+  const { agent, gateway, receiveBatch, bodies, sent } = await pictureFixture(t, {}, step =>
+    ['我来画。', decision, '继续聊。'][step - 1], { guarded:true, persistent:true, websocket:true });
+  searchSections(agent, false, fullOwnerTools(t, gateway));
+  await receiveBatch([['paint', '画一张风筝']]);
+  const sharp = await loadSharp();
+  const bytes = await sharp({ create:{width:16,height:16,channels:3,background:'red'} }).png().toBuffer();
+  const jpeg = await sharp(bytes).jpeg({ quality:88 }).toBuffer();
+  const binding = chatReplyBinding(gateway, agent.id, { channelId: owner });
+  const batch = { id: randomUUID(), binding, inputIds: ['paint'], items: [{ result:{awaitingReview:true} }] };
+  const signal = new AbortController().signal;
+  const review = () => prepareReview(batch,
+    new Map([[0,{result:{ bytes, brief:'private-preview', publish:assert.fail }}]]), signal);
+  const outcome = await gateway.deliverDrawReply(batch, signal, () => true, review);
+  await agent.whenIdle();
+  assert.equal(outcome, 'sent');
+  assert.deepEqual(wireImages(bodies[1].input.flatMap(m => m.content ?? [])), [jpeg.toString('base64')]);
+  assert.deepEqual(sent[1], [{ type:'text', data:{ text:'红风筝' } },
+    { type:'image', data:{ file:'base64://' + bytes.toString('base64') } }]);
+  await receiveBatch([['next', '接着聊']]);
+  assert.equal(bodies[1].previous_response_id, 'fixture-1');
+  assert.notEqual(bodies[2].previous_response_id, 'fixture-2');
+  assert.match(JSON.stringify(bodies[2].input), /红风筝/);
+  assert.doesNotMatch(JSON.stringify(bodies[2].input), /input_image|private-preview|decisions/);
+});
+
 test('QQ drawing uses the owner cache and preview order, denies tools, then sends one caption with both originals', { timeout: 5000 }, async t => {
   const f = await drawRoutingFixture(t);
   const { agent, gateway, speak, state, expected, session, denied, draw, sent, images, content } = f;
@@ -2536,7 +2606,7 @@ test('hub overflow keeps a verified QQ question and issues a separate summary ti
 
 test('hub idle compaction survives a QQ account change without inheriting QQ delivery permissions', async t => {
   const { send, state, gateway, requests, agent, root } = await hubCompactor(t);
-  state.conversation = { idleThreshold: 24000, retainTokens: 4096, summaryTokens: 2048 };
+  state.conversation = { idleThreshold: 24000, idleDelayMs: 1200, retainTokens: 4096, summaryTokens: 2048 };
   await send('past '.repeat(48000));
   for (let i = 0; i < 4; i++) await send(('recent ' + i + ' ').repeat(1200));
   assert.ok(root.tokenMeter.measure(agent.session).totalTokens >= 24000);
@@ -2798,7 +2868,7 @@ for (const brain of ['api', 'acp']) {
 for (const scenario of ['ready','cooldown','neon']) {
   test('idle owner compaction follows the live choice with a prior Astra header: '+scenario, async t => {
     const { agent, service, speak, state, requests, root } = await nativeCompactor(t,true,astraSummary);
-    state.conversation = { idleThreshold:24000, retainTokens:4096, summaryTokens:2048 };
+    state.conversation = { idleThreshold:24000, idleDelayMs:1200, retainTokens:4096, summaryTokens:2048 };
     await speak(qq,{body:'long prior chat '.repeat(15000)});
     for (let i=0; i<4; ++i) await speak(qq,{body:('recent '+i+' ').repeat(1200)});
     assert.ok(root.tokenMeter.measure(agent.session).totalTokens >= 24000);
@@ -3170,7 +3240,7 @@ async function pictureFixture(t, limits = {}, replyForStep, { guarded=false, per
     get: name => name === 'fs' ? { processPathFromHostPath: path => '/readonly/' + path.split('/').at(-1) } : undefined
   }, { websocket:false, fetch:async (url, init) => {
     if (url.endsWith('/models')) return Response.json({ models:[{ visibility:'list', slug:choice.model,
-      display_name:'synthetic', supported_reasoning_levels:['medium'], supports_image_input:true }] });
+      display_name:'synthetic', supported_reasoning_levels:['medium'], input_modalities:['text','image'] }] });
     assert.equal(url, 'https://api.openai.com/v1/responses');
     return new Response('data: ' + JSON.stringify(await answer(JSON.parse(init.body))) + '\n\n');
   } });
@@ -4648,6 +4718,155 @@ for (const slim of [true, false]) for (const enabled of [true, false]) {
     assert.deepEqual(agent.model.current(), api);
   });
 }
+
+test('owner panel save reschedules a pending idle summary on the mounted DSH service', async t => {
+  const { state, requests, speak, gateway, root, agent } = await fixture(t);
+  state.brain = { route: 'api' };
+  state.autoTool = false;
+  state.conversation = { idleDelayMs: 60000, contextLimit: 100000, idleThreshold: 24000, retainTokens: 4096 };
+  gateway.ctx = root;
+  for (let i = 0; i < 6; i++) await speak(qq, { body: 'past '.repeat(4600) });
+  assert.equal(requests.length, 6);
+  let answer;
+  await handleSettingsRoute({ method: 'POST', path: '/conversation/config', sameOrigin: () => true,
+    send: (code, data) => { answer = data; }, readBody: async () => JSON.stringify({ changes: { idleDelayMs: 0 } }),
+    deps: { gateway, getConfig: gateway.getConfig,
+      saveConfig: patch => Object.assign(state.conversation, patch.conversation) } });
+  assert.equal(answer.ok, true);
+  await t.waitFor(() => assert.ok(agent.session.snapshotEvents().some(e => e.type === 'compaction/summary')));
+  assert.equal(requests.filter(r => r.purpose === 'compaction').length, 1);
+});
+
+for (const tier of ['api', 'siwc', 'fallback']) {
+  test('owner context ceiling prices the prepared ' + tier + ' route before dispatch', async t => {
+    const { state, agent, requests, speak } = await fixture(t);
+    state.brain = { route: tier === 'api' ? 'api' : 'siwc', fallbackApi: flash };
+    state.autoTool = false;
+    state.conversation = { idleDelayMs: 60000, contextLimit: 100000 };
+    const narrow = tier === 'fallback';
+    state.windowFor = provider => narrow && provider === flash.provider ? 32768 : 1_000_000;
+    const width = narrow ? 32768 : 100000;
+    for (let i = 0; i < 8; i++) {
+      if (i === 4 && narrow) state.failure = 'QUOTA';
+      const body = 'question-' + i + ' ' + 'x'.repeat(Math.floor(width * 0.69));
+      const attempts = await speak(qq, { body });
+      assert.equal(attempts.at(-1)?.messages.filter(m => m.content[0]?.text === body).length, 1);
+      if (i < 4) assert.equal(requests.some(r => r.purpose === 'compaction'), false);
+      if (requests.some(r => r.purpose === 'compaction')) {
+        assert.equal(i, 4);
+        assert.equal(attempts.at(-1).provider, narrow ? flash.provider :
+          tier === 'siwc' ? subscribed.provider : api.provider);
+        break;
+      }
+    }
+    assert.equal(requests.filter(r => r.purpose === 'compaction').length, 1);
+    assert.ok(agent.session.snapshotEvents().some(e => e.type === 'compaction/summary'));
+  });
+}
+
+for (const [limit, percent, expected] of [[0, 60, 1], [100000, 90, 0]]) {
+  test('owner emergency threshold includes pending input, limit=' + limit + ', percent=' + percent, async t => {
+    const { state, agent, speak } = await fixture(t);
+    state.brain = { route: 'api' };
+    state.autoTool = false;
+    state.windowFor = () => limit ? 1_000_000 : 100000;
+    state.conversation = { contextLimit: limit, emergencyPercent: percent };
+    for (let i = 0; i < 4; ++i) await speak(qq, { body: 'x'.repeat(50000) });
+    const calls = await speak(qq, { body: 'z'.repeat(80000) });
+    assert.equal(calls.filter(r => r.purpose === 'compaction').length, expected);
+    assert.equal(agent.session.snapshotEvents().filter(e => e.type === 'compaction/summary').length, expected);
+    assert.equal(calls.at(-1).messages.at(-1).content[0].text, 'z'.repeat(80000));
+  });
+}
+
+test('a 100k ceiling brings the default high-pressure tier below the emergency line', async t => {
+  const { state, agent, requests, speak } = await fixture(t);
+  state.brain = { route: 'api' };
+  state.autoTool = false;
+  state.windowFor = () => 1_000_000;
+  state.conversation = { contextLimit: 100000, pressureDelayMs: 10 };
+  for (let i = 0; i < 5; ++i) await speak(qq, { body: 'x'.repeat(60000) });
+  assert.equal(requests.filter(r => r.purpose === 'compaction').length, 0);
+  await t.waitFor(() => assert.ok(agent.session.snapshotEvents().some(e => e.type === 'compaction/summary')));
+  assert.equal(requests.filter(r => r.purpose === 'compaction').length, 1);
+});
+
+for (const tier of ['api', 'siwc']) {
+  test('idle summary yields to a new owner message and cannot commit stale text on ' + tier, { timeout: 5000 }, async t => {
+    const { state, agent, requests, speak } = await fixture(t);
+    state.brain = { route: tier };
+    state.autoTool = false;
+    state.conversation = { contextLimit: 100000, pressureDelayMs: 5 };
+    const release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    let writing = false;
+    state.afterSummaryText = async () => {
+      writing = true;
+      // The provider deliberately ignores cancellation until released.
+      await release.promise;
+    };
+    for (let i = 0; i < 5; ++i) await speak(qq, { body: 'x'.repeat(60000) });
+    await t.waitFor(() => assert.ok(writing));
+    const summary = requests.find(r => r.purpose === 'compaction');
+    assert.equal(summary.signal.aborted, false);
+    const next = speak(qq, { body: 'new question' });
+    await t.waitFor(() => assert.equal(summary.signal.aborted, true));
+    await t.waitFor(() => assert.ok(requests.at(-1).messages.at(-1).content[0].text === 'new question'));
+    const calls = await next;
+    release.resolve();
+    assert.equal(calls.length, 1);
+    assert.equal(calls.at(-1)?.messages.at(-1).content[0].text, 'new question');
+    await t.waitFor(() => assert.ok(agent.session.snapshotEvents().some(e => e.type === 'compaction/end')));
+    assert.equal(agent.session.snapshotEvents().some(e => e.type === 'compaction/summary'), false);
+    assert.equal(requests.filter(r => r.purpose === 'compaction').length, 1);
+  });
+}
+
+test('owner context ceiling blocks an oversized single question without repeating the request', async t => {
+  const { state, agent, speak, requests } = await fixture(t);
+  state.brain = { route: 'api' };
+  state.autoTool = false;
+  state.conversation = { contextLimit: 100000 };
+  await speak(qq, { body: 'x'.repeat(390000) });
+  assert.equal(requests.length, 0);
+  assert.equal(agent.session.snapshotEvents().findLast(e => e.type === 'turn/end').data.reason.error.code,
+    'OWNER_CONTEXT_LIMIT');
+  const next = await speak(qq, { body:'short question' });
+  assert.equal(next.length, 1);
+  assert.ok(!next[0].messages.some(m => m.content[0]?.text?.length > 100000));
+});
+
+test('owner context ceiling can make room for a large new question without splitting it', async t => {
+  const { state, speak } = await fixture(t);
+  state.brain = { route: 'api' };
+  state.autoTool = false;
+  state.conversation = { idleDelayMs: 60000, contextLimit: 100000 };
+  await speak(qq, { body: 'x'.repeat(260000) });
+  const body = 'z'.repeat(330000);
+  const calls = await speak(qq, { body });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].purpose, 'compaction');
+  assert.equal(calls[0].messages.some(m => m.content[0]?.text === body), false);
+  assert.equal(calls[1].messages.filter(m => m.content[0]?.text === body).length, 1);
+});
+
+test('owner context ceiling keeps original history on failed summary and never sends over budget', async t => {
+  const { state, agent, speak } = await fixture(t);
+  state.brain = { route: 'api' };
+  state.autoTool = false;
+  state.conversation = { idleDelayMs: 60000, contextLimit: 100000 };
+  const old = 'x'.repeat(260000);
+  await speak(qq, { body: old });
+  state.summaryFailure = 'NETWORK';
+  const failed = await speak(qq, { body: 'z'.repeat(150000) });
+  assert.deepEqual(failed.map(r => r.purpose), ['compaction']);
+  assert.equal(agent.session.snapshotEvents().some(e => e.type === 'compaction/summary'), false);
+  assert.ok(agent.session.deriveMessages().some(m => m.content[0]?.text === old));
+  state.conversation.contextLimit = 0;
+  const next = await speak(qq, { body: 'ok' });
+  assert.equal(next.length, 1);
+  assert.ok(next[0].messages.some(m => m.content[0]?.text === old));
+});
 
 for (const size of [16384, 32768]) {
   test('owner pressure compacts a small routed window without losing the question, context=' + size, async t => {

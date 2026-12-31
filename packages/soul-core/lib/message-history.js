@@ -31,6 +31,14 @@ export class MessageHistory {
 		if (this.#own.size > OWN_LIMIT) this.#own.delete(this.#own.keys().next().value);
 	}
 
+	forgetDrawReply(channelId, text, at) {
+		for (const [key, line] of this.#own) {
+			if (line.channelId === channelId && line.text === text && Math.abs(at - line.at) <= 1000) this.#own.delete(key);
+		}
+		const history = this.#sent.get(channelId);
+		if (history) this.#sent.set(channelId, history.filter(line => line.raw !== text || Math.abs(at - line.at) > 1000));
+	}
+
 	hasOwn(messageId, channelId) {
 		return Boolean(channelId) && this.#own.get(String(messageId))?.channelId === channelId;
 	}

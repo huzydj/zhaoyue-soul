@@ -712,6 +712,22 @@ def verify_channel_edits(page, home):
           "Bili nested fields failed to round-trip")
 
 
+def verify_compaction(page):
+    select_category(page, "模型")
+    page.locator("#fs-tab-conversation").click()
+    field = lambda name: page.get_by_label(name, exact=True)
+    check(field("可读推理文本提前压缩").input_value() == "0", "reasoning text should be opt-in")
+    for label, value in [("主会话上下文上限", "100000"), ("常规空闲等待", "720"), ("高压空闲等待", "8")]:
+        field(label).fill(value)
+    with page.expect_response(lambda r: r.url.endswith("/conversation/config")) as result:
+        page.get_by_role("button", name="保存改动", exact=True).first.click()
+    check(result.value.json().get("ok"), "could not save the context budget")
+    page.get_by_text("常规 64000、高压 72000、发前强制 80000 token", exact=False).wait_for()
+    state = panel_api(page, "conversation/state")
+    check(state["values"]["idleDelayMs"] == 720000 and state["values"]["pressureDelayMs"] == 8000
+          and state["values"]["contextLimit"] == 100000, "conversation thresholds did not persist")
+
+
 def verify_drawing(page, port):
     """Both editors use the actual DSH controls. The local HTTP fixture counts any accidental generation."""
     select_category(page, "角色")
@@ -812,6 +828,7 @@ def verify_album(page, home):
     store = home / "state/fish-soul"
     generated = store / "workspace/_generated"
     generated.mkdir(parents=True, exist_ok=True)
+    swatches = {}
     for day, color in [("01", "coral"), ("02", "skyblue")]:
         original = b64decode(page.evaluate("""color => {
           const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
@@ -821,6 +838,7 @@ def verify_album(page, home):
         }""", color))
         name = f"sample-chat-202501{day}-120000-abcd.png"
         (generated / name).write_bytes(original)
+        swatches[day] = (generated / name, original)
     row = {"relPath": "_generated/" + name, "ts": "2025-01-02T12:00:00", "status": "sent", "engine": "custom",
            "scene": "daily", "outfit": "blue coat", "caption": "winter", "prompt": "blue sky"}
     (store / "draw-history.jsonl").write_text(json.dumps(row) + "\n")
@@ -876,6 +894,46 @@ def verify_album(page, home):
     album.get_by_text("房间相框 · 未开启").wait_for()
     check(not json.loads(index.read_text())["images"] and not (index.parent / manifest["images"][0]).exists(),
           "album frame kept a photo after being disabled")
+
+    # A legacy photo without a linked chat must never delete an unrelated turn.
+    target, blue = swatches["02"]
+    neighbor, coral = swatches["01"]
+    history = store / "draw-history.jsonl"
+    album.locator(".fs-album-open").click()
+    dialog.get_by_text("winter", exact=True).wait_for()
+    old_url = dialog.locator("img").get_attribute("src")
+    click("删除照片")
+    linked = dialog.get_by_role("checkbox", name="同时清理本机会话中关联的消息和预览")
+    check(not linked.is_checked(), "conversation cleanup should require an explicit choice")
+    linked.check()
+    click("取消删除")
+    dialog.get_by_text("删除照片", exact=True).wait_for()
+    check(target.read_bytes() == blue and json.loads(history.read_text()) == row, "cancel changed the photo or ledger")
+    click("删除照片")
+    check(not linked.is_checked(), "a cancelled conversation cleanup selection was reused")
+    linked.check()
+    with page.expect_response(lambda r: r.url.endswith("/album/delete") and r.request.method == "POST") as response:
+        click("确认永久删除")
+    result = response.value.json()
+    check(result.get("ok") and result.get("linked") is False and result.get("messages") == 0,
+          "album deletion unexpectedly matched a session")
+    album.get_by_text("未找到可核验的本机会话关联").wait_for()
+    album.get_by_text("暂无符合条件的收藏", exact=True).wait_for()
+    check(not target.exists() and not history.read_text().strip(), "deleted photo or its history entry survived")
+    check(page.evaluate("async src => (await fetch(src, {cache:'no-store'})).status", old_url) == 404,
+          "the old image URL still served the deleted photo")
+    click("全部照片")
+    album.get_by_text("已显示 1 / 1 张", exact=True).wait_for()
+    thumb.scroll_into_view_if_needed()
+    check(neighbor.read_bytes() == coral and thumb.evaluate("async img => {await img.decode(); return img.naturalWidth > 0}"),
+          "deleting one photo changed its neighbor or broke its thumbnail")
+    album.locator(".fs-album-open").click()
+    with page.expect_download() as download:
+        click("下载原图")
+    check(download.value.path().read_bytes() == coral, "the remaining card points to the wrong original")
+    click("关闭")
+    click("本机会话 · 绘图回传")
+    album.get_by_text("暂无可清理的绘图回传", exact=True).wait_for()
 
 
 def run_ui(url, chromium, home, bridge_port, models=False, demo=False, *, drawing_port=None):
@@ -963,11 +1021,14 @@ def run_ui(url, chromium, home, bridge_port, models=False, demo=False, *, drawin
             if drawing_port:
                 if not models:
                     page.get_by_role("button", name="伙伴", exact=True).first.click()
+                stage = "verifying the three owner context thresholds and timers"
+                verify_compaction(page)
+                print("Owner context budget, pressure estimates and saved idle timers passed.")
                 stage = "verifying HTTP and ComfyUI drawing settings"
                 verify_drawing(page, drawing_port)
-                stage = "verifying album filters, downloads, favorites and room frame"
+                stage = "verifying album filters, downloads, favorites, room frame and deletion"
                 verify_album(page, home)
-                print("Drawing settings and private album passed on desktop and narrow layouts.")
+                print("Drawing settings and private album passed on desktop and narrow layouts. Unlinked swatch deletion passed.")
             browser.close()
             return binding["sessionId"], room_id
     except BrowserError as error:

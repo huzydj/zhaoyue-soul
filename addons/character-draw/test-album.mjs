@@ -394,3 +394,200 @@ test('photo notes stay private, opt-in brief feedback respects scene, edits, fav
 	assert.equal(await creativeFeedback(paths, 'morning'), '');
 	assert.equal(existsSync(frame), false);
 });
+
+async function deletion(ask, id, scope = 'album') {
+	const { revision } = await ask('photo?id=' + id);
+	return { id, revision, scope, confirm: true };
+}
+
+test('delete checks the original, clears only its records and unpublishes its slide', async t => {
+	const { ask, add, paths, png, image, frame, manifest, history, album } = await sample(t);
+	const relPath = add(recent), neighbor = add(old);
+	const sha256 = digest(png);
+	// Both photos have the exact same bytes. Preserve the other photo, old
+	// versions with their own digest and unrelated ledger lines.
+	history({ relPath: neighbor, status: 'sent', caption: 'neighbor' });
+	history({ image: image(recent), status: 'sent', caption: 'remove' });
+	history({ relPath, status: 'generated', caption: 'remove' });
+	appendFileSync(paths.historyPath, '{broken row\n');
+	recordAlbumEvent(paths, { relPath, sha256: digest('old'), caption: 'old-version' });
+	recordAlbumEvent(paths, { relPath, sha256, caption: 'remove', scene: 'daily', tags: { outfit_style: 'delete-style' },
+		drawRequestId: 'draw-123abc-attempt2', sessionId: 'local-test-session' });
+	const file = join(album, 'events.jsonl');
+	assert.match(readFileSync(file, 'utf8'), /draw-123abc-attempt2/);
+	const [{ id }, b] = (await ask('list')).items;
+	const info = await ask('photo?id=' + id);
+	assert.doesNotMatch(JSON.stringify(info), /draw-123abc|local-test-session|_generated|drawRequestId/);
+	await ask('favorite', { id, favorite: true });
+	await ask('favorite', { id: b.id, favorite: true });
+	await ask('frame', { enabled: true, intervalSeconds: 50 });
+	await ask('feedback', { id, scope: 'global', text: 'delete-feedback' });
+	assert.match(await creativeFeedback(paths, 'daily'), /delete-style/);
+	const body = await deletion(ask, id, 'all');
+	let calls = 0;
+	const drawOps = { async beforeDelete(details) {
+		calls++;
+		assert.equal(details.relPath, relPath);
+		assert.equal(details.sha256, sha256);
+		assert.equal(details.scope, 'all');
+		assert.equal(details.active(), true);
+		assert.ok(existsSync(image(recent)));
+		assert.match(readFileSync(file, 'utf8'), /local-test-session/);
+		history({ relPath: neighbor, caption: 'added while waiting' });
+		return { messages: 1, previews: 1, linked: true, hidden: 'never return this' };
+	} };
+	const [result, duplicate] = await Promise.all([ask('delete', body, { drawOps }), ask('delete', body, { drawOps })]);
+	assert.equal(result.status, 200);
+	assert.equal(result.messages, 1);
+	assert.equal(result.previews, 1);
+	assert.equal(result.linked, true);
+	assert.equal(result.hidden, undefined);
+	assert.equal(duplicate.status, 404);
+	assert.equal(calls, 1);
+	assert.ok(!existsSync(image(recent)) && existsSync(image(old)));
+	assert.deepEqual((await ask('list')).items.map(x => x.id), [b.id]);
+	assert.equal((await ask('photo?id=' + id)).status, 404);
+	assert.equal((await ask('image?id=' + id)).status, 404);
+	assert.equal((await ask('thumb?id=' + id)).status, 404);
+	assert.equal((await ask('favorite', { id, favorite: true })).status, 404);
+	assert.deepEqual(manifest().images, [b.id + '.jpg']);
+	assert.ok(!existsSync(join(frame, id + '.jpg')) && existsSync(join(frame, b.id + '.jpg')));
+	assert.doesNotMatch(readFileSync(join(album, 'settings.json'), 'utf8'), /delete-style|delete-feedback/);
+	assert.equal(await creativeFeedback(paths, 'daily'), '');
+	assert.doesNotMatch(readFileSync(file, 'utf8'), /remove|draw-123abc|local-test-session/);
+	assert.match(readFileSync(file, 'utf8'), /old-version/);
+	assert.doesNotMatch(readFileSync(paths.historyPath, 'utf8'), /remove/);
+	assert.match(readFileSync(paths.historyPath, 'utf8'), /neighbor[^]*broken row[^]*added while waiting/);
+	assert.equal(recordAlbumEvent(paths, { relPath, sha256, caption: 'late' }), false);
+});
+
+test('album-only deletion purges a stale frame copy even with the frame disabled', async t => {
+	const { ask, add, image, frame } = await sample(t);
+	add(old);
+	const { id } = (await ask('list')).items[0];
+	mkdirSync(frame);
+	const slide = join(frame, id + '.jpg');
+	writeFileSync(slide, 'stale');
+	let scope;
+	const result = await ask('delete', await deletion(ask, id), { drawOps: {
+		beforeDelete: args => { scope = args.scope; return { linked: false }; },
+	} });
+	assert.equal(scope, 'album');
+	assert.equal(result.status, 200);
+	assert.equal(result.linked, false);
+	assert.equal(existsSync(slide), false);
+	assert.equal(existsSync(image(old)), false);
+});
+
+test('deletion requires a confirmed local photo version, fails closed on unsafe requests and unknown scope', async t => {
+	const { ask, add, paths, image } = await sample(t);
+	const relPath = add(old);
+	const { id } = (await ask('list')).items[0];
+	const body = await deletion(ask, id);
+	assert.match(body.revision, /^[a-f0-9]{64}$/);
+	assert.equal((await ask('delete')).status, 404);
+	for (const invalid of [{ confirm: false }, { scope: 'drop' }, { id: relPath }, { revision: null }, { relPath }])
+		assert.equal((await ask('delete', { ...body, ...invalid })).status, 400);
+	assert.equal((await ask('delete', body, { sameOrigin: () => false })).status, 403);
+	assert.equal((await ask('delete', body, { current: () => false })).status, 409);
+	assert.equal((await ask('delete', { ...body, scope: 'all' })).status, 409);
+	assert.equal((await ask('delete', { ...body, revision: digest('wrong') })).status, 409);
+	paths.excludeRefs = [relPath];
+	assert.equal((await ask('delete', body)).status, 404);
+	assert.equal(existsSync(image(old)), true);
+});
+
+test('context busy, replaced images and stale IDs never remove another photo', async t => {
+	const { ask, add, png, image, paths } = await sample(t);
+	const relPath = add(recent);
+	recordAlbumEvent(paths, { relPath, sha256: digest(png) });
+	const { id } = (await ask('list')).items[0];
+	const data = await deletion(ask, id, 'all');
+	const attempt = beforeDelete => ask('delete', data, { drawOps: { beforeDelete } });
+	const denied = await attempt(() => { throw Object.assign(new Error('会话正忙'), { status: 409 }); });
+	assert.equal(denied.status, 409);
+	assert.equal(denied.error, '会话正忙');
+	assert.doesNotMatch((await attempt(() => { throw new Error(image(old)); })).error, /album-test-/);
+	assert.ok(existsSync(image(recent)));
+	const other = await solid('seagreen');
+	const replaced = await attempt(args => {
+		add(recent, other);
+		assert.equal(args.active(), false);
+		return { linked: false };
+	});
+	assert.equal(replaced.status, 409);
+	let entered = false;
+	assert.equal((await attempt(() => { entered = true; })).status, 409);
+	assert.equal(entered, false);
+	assert.deepEqual(readFileSync(image(recent)), other);
+});
+
+test('a linked ledger prevents cleanup, including the conversation hook', async t => {
+	const { paths, ask, add, album, image } = await sample(t);
+	add(old);
+	const { id } = (await ask('list')).items[0];
+	const body = await deletion(ask, id, 'all');
+	mkdirSync(album);
+	const foreign = join(paths.attachmentsDir, 'unchanged');
+	writeFileSync(foreign, 'keep');
+	linkSync(foreign, paths.historyPath);
+	let called = false;
+	assert.equal((await ask('delete', body, { drawOps: { beforeDelete: () => { called = true; } } })).status, 500);
+	assert.equal(called, false);
+	assert.equal(readFileSync(foreign, 'utf8'), 'keep');
+	assert.equal(existsSync(image(old)), true);
+});
+
+test('locked original rolls back local records and the frame, then the panel can retry', async t => {
+	const { paths, ask, add, history, album, image, frame } = await sample(t);
+	const relPath = add(old);
+	history({ relPath, status: 'generated' });
+	recordAlbumEvent(paths, { relPath, caption: 'keep until deleted' });
+	const { id } = (await ask('list')).items[0];
+	await ask('favorite', { id, favorite: true });
+	await ask('frame', { enabled: true, intervalSeconds: 30 });
+	const body = await deletion(ask, id);
+	const snapshot = () => [paths.historyPath, join(album, 'events.jsonl'), join(album, 'settings.json'),
+		join(frame, 'index.json'), join(frame, id + '.jpg'), image(old)].map(file => digest(readFileSync(file)));
+	const before = snapshot();
+	const remove = fs.unlinkSync;
+	const lock = t.mock.method(fs, 'unlinkSync', file => {
+		if (file === image(old)) throw Object.assign(new Error(file), { code: 'EPERM' });
+		return remove(file);
+	});
+	syncBuiltinESMExports();
+	try {
+		const failed = await ask('delete', body);
+		assert.equal(failed.status, 500);
+		assert.doesNotMatch(failed.error, /_generated|album-test-/);
+		assert.deepEqual(snapshot(), before);
+	} finally {
+		lock.mock.restore();
+		syncBuiltinESMExports();
+	}
+	assert.equal((await ask('delete', body)).status, 200);
+	assert.equal((await ask('list')).total, 0);
+});
+
+test('an unlinked legacy conversation is reported and no untrusted paths reach the hook', async t => {
+	const { paths, ask, add, image, png } = await sample(t);
+	add(old);
+	const { id } = (await ask('list')).items[0];
+	const body = await deletion(ask, id, 'all');
+	const result = await ask('delete', body, { drawOps: { beforeDelete: () => ({ linked: false }) } });
+	assert.equal(result.ok, true);
+	assert.equal(result.linked, false);
+	assert.equal(result.messages, 0);
+	assert.equal(result.previews, 0);
+	assert.equal(existsSync(image(old)), false);
+	add(recent);
+	const next = await deletion(ask, (await ask('list')).items[0].id, 'all');
+	const outside = join(paths.attachmentsDir, 'unrelated.png');
+	writeFileSync(outside, png);
+	unlinkSync(image(recent));
+	linkSync(outside, image(recent));
+	let called = false;
+	assert.equal((await ask('delete', next, { drawOps: { beforeDelete: () => { called = true; } } })).status, 404);
+	assert.equal(called, false);
+	assert.deepEqual(readFileSync(outside), png);
+});

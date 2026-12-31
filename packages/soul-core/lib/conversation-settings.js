@@ -8,8 +8,13 @@ const fields = {
 	focusedOwnerHistory: false,
 	focusedModels: 'text',
 	imageTurns: [0, 64, 3],
-	reasoningChars: [0, 256000, 24000],
-	idleThreshold: [24000, 192000, 32000],
+	reasoningChars: [0, 256000, 0],
+	contextLimit: [0, 10000000, 0],
+	idleDelayMs: [0, 86400000, 900000],
+	idleThreshold: [24000, 10000000, 64000],
+	pressureDelayMs: [0, 86400000, 10000],
+	pressureThreshold: [24000, 10000000, 128000],
+	emergencyPercent: [10, 100, 80],
 	retainTokens: [4096, 96000, 10000],
 	summaryTokens: [2048, 8192, 8192],
 	followUpSmart: false,
@@ -64,6 +69,26 @@ function valid(key, value) {
 
 export const conversationDefaults = Object.freeze(Object.fromEntries(keys.map(k => [k, fallback(k)])));
 
+// The same policy prices a prepared attempt, the most recent idle route,
+// and the panel's preview for a manually limited model.
+export function compactionBudget(prefs, physical, reply = prefs.replyTokens) {
+	const size = Math.min(physical > 0 ? physical : Infinity, prefs.contextLimit || Infinity);
+	const threshold = Math.max(1, Math.floor(Math.min(size * prefs.emergencyPercent / 100,
+		size - reply, size - prefs.summaryTokens)));
+	const pressureThreshold = Math.max(1, Math.min(prefs.pressureThreshold, Math.floor(threshold * 0.9)));
+	return {
+		size, reply, threshold, pressureThreshold,
+		idleThreshold: Math.max(1, Math.min(prefs.idleThreshold, pressureThreshold, Math.floor(threshold * 0.8))),
+		pressureDelayMs: Math.min(prefs.idleDelayMs, prefs.pressureDelayMs)
+	};
+}
+
+// The tail and the new checkpoint have to fit together on the next call,
+// with room for a reply. A smaller actual route gets priced per attempt.
+function enoughContext(prefs) {
+	return !prefs.contextLimit || prefs.retainTokens + prefs.summaryTokens + prefs.replyTokens < prefs.contextLimit;
+}
+
 export function useFocusedHistory(prefs, route) {
 	if (prefs?.focusedOwnerHistory !== true) return false;
 	if (!route?.provider || !route?.model) return false;
@@ -87,11 +112,13 @@ export function readConversation(config = {}) {
 		out[key] = valid(key, value) ? value : conversationDefaults[key];
 	}
 	// 文件被手工编辑成不可能的保留量时，仍让压缩有机会释放空间。
-	if (out.retainTokens + out.summaryTokens >= out.idleThreshold) {
-		// Older installations may have saved only the tail size under the previous 96k default.
-		if (config.conversation?.idleThreshold === undefined && out.retainTokens + out.summaryTokens < 96000) out.idleThreshold = 96000;
-		else out.retainTokens = Math.floor(out.idleThreshold / 4);
-	}
+	// Older installations may have saved only the tail size under the previous 96k default.
+	const minimum = out.retainTokens + out.summaryTokens;
+	if (config.conversation?.idleThreshold === undefined && minimum >= 32000 && minimum < 96000) out.idleThreshold = 96000;
+	else if (minimum >= out.idleThreshold) out.retainTokens = Math.floor(out.idleThreshold / 4);
+	// Preserve a legacy high idle threshold when the second tier is absent.
+	if (config.conversation?.pressureThreshold === undefined)
+		out.pressureThreshold = Math.max(out.pressureThreshold, out.idleThreshold);
 	return out;
 }
 
@@ -115,6 +142,8 @@ export function conversationPatch(config, changes, expected) {
 	}
 	const next = { ...current, ...changes };
 	if (next.retainTokens + next.summaryTokens >= next.idleThreshold) throw new Error('保留原文与摘要上限之和必须小于空闲压缩阈值');
+	if (next.pressureThreshold < next.idleThreshold) throw new Error('高压压缩阈值不能低于常规空闲压缩阈值');
+	if (!enoughContext(next)) throw new Error('主会话上下文上限须大于保留近期原文、摘要上限和单次回复上限之和，填 0 可跟随模型窗口');
 	if (patch.qq && next.adaptiveBatch && next.batchMs > next.batchMaxMs) throw new Error('整批最长等待不能短于基础等待');
 	return patch;
 }

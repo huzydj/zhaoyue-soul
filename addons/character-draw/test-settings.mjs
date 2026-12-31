@@ -380,3 +380,17 @@ test('创作偏好可单独修改，锁定项、未知字段与场景继承互�
 	assert.equal((await save({ scenes: { daily: { style: '水彩' } } }, result.body.revision)).code, 200);
 	assert.deepEqual(read().scenes.daily, { style: '水彩' });
 });
+
+test('QQ 返工策略按布尔值保存，非法值或实例锁定时拒绝覆盖', async t => {
+	const { request, state, read } = fixture(t, {});
+	const base = await state();
+	assert.equal(base.config.autoRedraw, true);
+	const save = autoRedraw => request('save', { revision: base.revision, config: { autoRedraw } });
+	assert.equal((await save('false')).code, 400);
+	assert.equal((await save(false)).code, 200);
+	assert.equal(read().autoRedraw, false);
+	const locked = fixture(t, {}, { autoRedraw:false });
+	const blocked = await locked.state();
+	assert.ok(blocked.locked.includes('autoRedraw'));
+	assert.equal((await locked.request('save', { revision:blocked.revision, config:{ autoRedraw:true } })).code, 400);
+});

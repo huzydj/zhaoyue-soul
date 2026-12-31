@@ -18,16 +18,29 @@ export function companionImage(ref) {
 	return frame?.valid() ? frame.data : undefined;
 }
 
+// The owner draw callback uses the same request-only image reader, with
+// its own identity and lifetime. It never grants a desktop capability.
+export function bindDrawPreviews(model, pixels, valid, read) {
+	const entry = current?.catalog?.find(item => item.id === model);
+	if ((entry?.imageInput ?? entry?.inputModalities?.includes('image')) !== true || !valid()) return;
+	for (const [ref, jpeg] of pixels)
+		liveFrames.set(ref, { data: 'data:image/jpeg;base64,' + jpeg.toString('base64'), valid, read });
+	return () => {
+		for (const ref of pixels.keys()) liveFrames.set(ref, null);
+	};
+}
+
 export function includesLiveFrame(messages) {
 	return messages.some(m => m.source?.kind === 'runtime-context' &&
-		m.content.some(b => b.type === 'image' && !b.offloaded && liveFrames.get(b.attachment)));
+		m.content.some(b => b.type === 'image' && !b.offloaded && liveFrames.get(b.attachment)?.desktop));
 }
 
 // A closed share must never turn into a lookup in the permanent attachment
 // store, even if an ordinary attachment happens to have the same digest.
-export function resolveCompanionImage(ref) {
+export function resolveCompanionImage(ref, reading = false) {
 	const data = companionImage(ref);
 	if (!data && liveFrames.has(ref)) throw new Error('Shared frame expired');
+	if (reading && data) liveFrames.get(ref)?.read?.(ref);
 	return data;
 }
 
@@ -43,7 +56,7 @@ export async function openCompanionFrame(input, valid, createMessage, subscripti
 		if (block.type !== 'image') continue;
 		const ref = message.content[index].attachment;
 		const data = 'data:image/jpeg;base64,' + images.get(block.attachment).toString('base64');
-		liveFrames.set(ref, { data, valid: subscriptionValid });
+		liveFrames.set(ref, { data, valid: subscriptionValid, desktop: true });
 		pixels.set(ref, images.get(block.attachment));
 	}
 	return {

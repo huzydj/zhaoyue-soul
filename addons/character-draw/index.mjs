@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { DrawQueue } from './jobs.mjs';
 import { createDrawPanel } from './panel.mjs';
 import { recordAlbumEvent } from './album-store.mjs';
-import { prepareDrawResults } from './results.mjs';
+import { MAX_QQ_BYTES, prepareDrawResults } from './results.mjs';
 import {
 	normalizeExtraRefs, buildBrief, generateImage, loadConfig, resolvePaths, resolveSafeGeneratedImage, sendMorning,
 } from './draw-engine.mjs';
@@ -153,17 +153,17 @@ export function apply(ctx, config = {}) {
 	async function draw(args, sessionId, extraRefs, signal, authorized, settings) {
 		let stickerNotes = [];
 		const res = await generateImage({
-			onStickerSheet: args.save_stickers === false ? undefined : async bytes => {
-				stickerNotes = await storeStickers(bytes, args, sessionId, authorized);
+			onStickerSheet: args.save_to_album === false || args.save_stickers === false ? undefined : async (bytes, active) => {
+				stickerNotes = await storeStickers(bytes, args, sessionId, () => authorized() && active());
 				if (!stickerNotes) throw new Error('本轮已失效或工作区变更，未入库。');
 			},
-			signal, authorized, onTiming, settings, fromTool: true,
+			signal, authorized, onTiming, settings, deferPublication: !!settings, fromTool: true,
 			prompt: args.prompt, scene: args.scene, text: args.text, outfit: args.outfit, tags: args.tags,
 			aspect: args.aspect, engine: args.engine, mode: args.mode || 'chat',
 			extraRefs, paths, configOverrides, nowMs: now(), fetchImpl: deps.fetch || globalThis.fetch,
 		});
 		if (!authorized()) throw new Error(deniedMsg);
-		rememberDraw(res.absPath, {
+		if (!settings) rememberDraw(res.absPath, {
 			aspect: res.aspect, engine: res.engine, model: res.model, quality: res.quality,
 			prompt: String(args.prompt ?? '').trim(), tags: res.tags,
 		});
@@ -177,10 +177,16 @@ export function apply(ctx, config = {}) {
 		const snapshot = structuredClone(args);
 		const extra = normalizeExtraRefs(refs, paths);
 		const settings = loadConfig(paths, configOverrides);
-		return async (signal, authorized) => {
-			const { res, stickerNotes } = await draw(snapshot, sessionId, extra, signal, authorized, settings);
-			const { relPath, sha256, scene, engine, quality, size, seconds } = res;
-			return { relPath, sha256, scene, engine, quality, size, seconds, stickers: stickerNotes[0] };
+		return async (signal, authorized, fix) => {
+			// A change of mind may disable a pending redraw, never enable one.
+			if (fix && (!settings.autoRedraw || !loadConfig(paths, configOverrides).autoRedraw)) return;
+			const request = fix ? { ...snapshot, prompt: snapshot.prompt + '\n修正画面：' + fix } : snapshot;
+			const { res } = await draw(request, sessionId, extra, signal, authorized, settings);
+			if (res.bytes.length > MAX_QQ_BYTES) throw new Error('图片超过 QQ 发送上限。');
+			return {
+				...res, canRedo: !fix && settings.autoRedraw, sendOnly: snapshot.save_to_album === false,
+				brief: JSON.stringify({ scene: res.scene, prompt: snapshot.prompt, outfit: snapshot.outfit, text: snapshot.text }).slice(0, 1800),
+			};
 		};
 	}
 
@@ -188,7 +194,7 @@ export function apply(ctx, config = {}) {
 		name: toolName,
 		description: '限本轮获授权的主人或已核实的早安任务。生成角色插画（配置了 refImage 时自动锁定人设参考图，未配置时直接文生图）。' +
 			'action="brief" 查看近7次画史、时间与可选室内环境。' + outfitGuide +
-			'action="draw" 用 prompt 描述画面，其他题材选 scene，构图和光影按需写（mode="chat" 日常默认，mode="morning" 早安，mode="wallpaper" 4K 壁纸；带入用户刚发的参考图时设 include_user_images=true），主人 QQ 日常图会返回后台批次号，受理后先回话，不等待或轮询；status 查进度、cancel 取消批次。同步返回图片路径时先用 read_image 看图验收；' +
+			'action="draw" 用 prompt 描述画面，其他题材选 scene，构图和光影按需写（mode="chat" 日常默认，mode="morning" 早安，mode="wallpaper" 4K 壁纸；带入用户刚发的参考图时设 include_user_images=true），主人 QQ 日常图会返回后台批次号，主人明确只发不存时每张都填 save_to_album=false。受理后先回话，不等待或轮询；status 查进度、cancel 取消批次。同步返回图片路径时先用 read_image 看图验收；' +
 			'日常聊天验收后可用 ![说明](相对路径) 发图。action="send_morning" 可将已验收图片推送到已配置的主人 QQ 并记录画史。',
 		parameters: {
 			action: { type: 'string', enum: ['brief', 'draw', 'status', 'cancel', 'send_morning'], required: true, description: 'brief=查画史避重，draw=生图，status/cancel=查进度或取消本私聊后台批次，send_morning=发送早安图并落史' },
@@ -201,6 +207,7 @@ export function apply(ctx, config = {}) {
 			aspect: { type: 'string', enum: ['portrait', 'landscape', 'square', 'page'], description: '可覆盖场景画幅，page 为手账竖页' },
 			engine: { type: 'string', enum: ['auto', 'sunburst', 'sunburst25', 'flare', 'seedream'], default: 'auto', description: '留 auto 跟随面板，只有主人明确要求且面板允许时才指定' },
 			prompt: { type: 'string', description: '画什么，一句创意即可。四格或贴纸可按顺序写四行，画中文字另填 text。按需选视角和光源，布局自动补齐' },
+			save_to_album: { type: 'boolean', description: '仅主人 QQ 后台绘图。主人要求不存时设 false，返工也不入相册、画史和表情库。省略则按验收结果决定。此选项不删除会话或 QQ 消息。' },
 			save_stickers: { type: 'boolean', description: '贴纸默认自动切成四枚入表情库，按四行动作或配字打标签。只要合集时设 false' },
 			include_user_images: { type: 'boolean', default: false, description: 'action=draw 可选：设为 true 时自动附带主人刚发来的参考图' },
 			ref_images: { type: 'array', items: { type: 'string' }, description: 'action=draw 可选：额外传入工作区或附件目录里的图片路径作为辅助参考图' },
@@ -229,6 +236,10 @@ export function apply(ctx, config = {}) {
 			}
 
 			try {
+				const sendOnly = args.save_to_album === false;
+				const unsupported = '只发不存仅支持主人 QQ 后台绘图。当前方式需要存图，未提交。请勿去掉限制重试。';
+				const backgroundMode = action === 'draw' && args.mode !== 'morning' && args.scene !== 'morning';
+				if (sendOnly && (!backgroundMode || !gateway.captureDrawTurn?.(exec))) return unsupported;
 				if (action === 'brief') {
 					return await buildBrief({
 						paths, settings: loadConfig(paths, configOverrides), scene: args.scene, mode: args.mode,
@@ -263,9 +274,9 @@ export function apply(ctx, config = {}) {
 						(args.include_user_images !== true || Boolean(scope && gateway.drawReferenceScope(exec) === scope));
 					if (!authorized()) return deniedMsg;
 					const sessionId = String(sessionIdOf(exec));
-					const origin = args.mode !== 'morning' && args.scene !== 'morning'
-						? gateway.captureDrawTurn?.(exec) : undefined;
+					const origin = backgroundMode ? gateway.captureDrawTurn?.(exec) : undefined;
 					if (origin === false) return deniedMsg;
+					if (sendOnly && !origin) return unsupported;
 					if (origin) {
 						if (!String(args.prompt ?? '').trim()) return 'prompt 不能为空，请描述想要生成的画面。';
 						if (!queue) return '绘图队列暂时不可用，未提交。';
@@ -328,7 +339,7 @@ export function apply(ctx, config = {}) {
 			try { return loadConfig(paths, configOverrides).morning?.scheduleId; }
 			catch { return undefined; }
 		},
-		drawPanel: createDrawPanel(paths, configOverrides),
+		drawPanel: createDrawPanel(paths, configOverrides, { getQueue: () => queue }),
 		onDrawDelivered: (images, caption) => {
 			for (const { relPath, sha256 } of images) recordAlbumEvent(paths, { relPath, sha256, caption });
 		},
@@ -349,8 +360,8 @@ export function apply(ctx, config = {}) {
 							gateway.canDeliverBoundReply(binding, binding.source);
 					} catch { return false; }
 				},
-				deliver: (batch, signal, commit) => gateway.deliverDrawReply(batch, signal, commit,
-					() => prepareDrawResults(batch, paths, ctx.get('attachments'), signal)),
+				deliver: (batch, signal, commit, candidates) => gateway.deliverDrawReply(batch, signal, commit,
+					() => prepareDrawResults(batch, paths, signal, candidates)),
 			});
 		} catch {
 			log('error', '[character-draw] 无法打开后台绘图记录，已停用后台提交，请检查实例存储。');
