@@ -22,7 +22,7 @@ const BROWSE_HISTORY_DENIED = '只能在主人私聊或已识别的主人会话�
 export function createToolPolicy({ gateway, getConfig, turns, search }) {
 	const { promptSessionFor } = turns;
 	const { webConfig, markHostWebSeen, hostSearchRouted, reserveWebUse, noteWebUse } = search;
-	const channelTools = createChannelTools(gateway, turns);
+	const channelTools = createChannelTools(gateway, turns, search);
 	/** 单个说话人视图（工具用）。多人合批时按 speaker（署名）挑，挑不到就取最后开口的人。 */
 	function speakerView(session, speakerName) {
 		const list = session?.speakers ?? [];
@@ -167,9 +167,9 @@ export function createToolPolicy({ gateway, getConfig, turns, search }) {
 	function webDenial(exec, w) {
 		if (!WEB_TOOLS.includes(exec.name) && exec.name !== OWN_WEB_TOOL) return;
 		w ??= webConfig();
-		if (!w.enabled) return `聊天会话里现在不能上网（设置页「模型」里打开「聊天时可以上网查」）`;
-		if (exec.name === OWN_WEB_TOOL && w.provider === 'host') return `现在用的是 DSH 自带的搜索，请用 web_search`;
-		if (exec.name !== OWN_WEB_TOOL && w.provider !== 'host') return `现在用的是自己配的搜索服务，请用 ${OWN_WEB_TOOL}`;
+		if (exec.name === 'web_fetch') return w.allowFetch === true ? undefined : '聊天会话的网页读取已关闭。';
+		if (!w.enabled) return '聊天会话的联网查询已关闭。';
+		if (w.provider !== (exec.name === 'web_search' ? 'host' : 'custom')) return '搜索方式已切换，请以本轮开放的工具为准。';
 	}
 
 	function guardTool(exec, _anchor, live) {
@@ -201,25 +201,25 @@ export function createToolPolicy({ gateway, getConfig, turns, search }) {
 		if ((activeChannel && platformOf(activeChannel) === 'douyin') || (boundChannel && platformOf(boundChannel) === 'douyin')) return '抖音身份尚未验证，暂不开放聊天工具';
 		const ours = id !== undefined && id !== null && gateway.isOurSession(id) === true;
 		if (SCHEDULE_TOOLS.includes(exec?.name)) return gateway.scheduleToolDenial(exec);
-		if (!ours && WEB_TOOLS.includes(exec?.name)) markHostWebSeen();
+		if (!ours && exec?.name === 'web_search') markHostWebSeen();
 		if (!ours) return exec?.name === OWN_WEB_TOOL ? `${OWN_WEB_TOOL} 只给伙伴的聊天会话用（DSH 自己的会话请用 web_search）` : undefined;
 		if (exec?.name === 'mcp__parallel__web_search' || exec?.name === 'mcp__tavily__tavily_search') {
-			return '私聊请用 web_search。证据不足时可以用新的检索词继续查证。';
+			return '请仅使用本轮开放的搜索工具。';
 		}
 		if (WEB_TOOLS.includes(exec.name) || exec.name === OWN_WEB_TOOL) {
 			// Guests retain their own search settings. A local namesake must
 			// neither borrow the service nor consume its quota.
-			if (!live && ((exec.name === OWN_WEB_TOOL && !channelTools.isCoreTool(exec)) ||
-				(['web_search', 'web_fetch'].includes(exec.name) && !hostDefinition(exec.name, exec.agent))))
+			if (!live && (exec.name === 'web_fetch' || (exec.name === OWN_WEB_TOOL && !channelTools.isCoreTool(exec)) ||
+				(exec.name === 'web_search' && !hostDefinition(exec.name, exec.agent))))
 				return '当前会话没有已验证的搜索工具。';
 			const w = webConfig();
 			const reason = webDenial(exec, w);
 			if (reason) return reason;
-			const routed = hostSearchRouted();
-			// Search fallback consumes quota at the point where its provider is called.
-			const needsQuota = exec.name !== 'web_fetch' && exec.name !== 'web_search_more' && !(routed && exec.name === 'web_search');
-			if (needsQuota && !reserveWebUse()) return `今天上网查的次数用完了（每天 ${w.perDay} 次）`;
-			if (WEB_TOOLS.includes(exec.name)) markHostWebSeen();
+			// The unified chain charges each provider only when it runs.
+			if (exec.name === 'web_search' && !hostSearchRouted()) {
+				if (!reserveWebUse()) return `今天上网查的次数用完了（每天 ${w.perDay} 次）`;
+				markHostWebSeen();
+			}
 			noteWebUse(id, exec.name);
 			return undefined;
 		}

@@ -119,9 +119,22 @@ export function fishSoulConfigSchema(z) {
 			privateChats: z.boolean().default(true) // 好友私聊也学（只在那个私聊里用）
 		}).default({}),
 		tools: z.object({
-			web: z.object({ // 让她能上网查东西（默认关）：DSH 自带的 web_search，或自己填的搜索 API key
+			web: z.object({
+				primary: z.string(), secondary: z.string(),
+				engines: z.dict(z.object({
+					limit: z.number(), seconds: z.number(), apiKey: z.string(), baseURL: z.string()
+				})),
+				fetch: z.object({ mode: z.string(), url: z.string(), apiKey: z.string(), keyURL: z.string() }),
+				// Legacy profiles. Explicit slots and a fetch mode take precedence.
 				enabled: z.boolean().default(false),
 				perDay: z.number().default(20),
+				timeoutSeconds: z.number().default(15),
+				allowFetch: z.boolean().default(false),
+				routing: z.object({
+					primary: z.string(), fallback: z.boolean(),
+					parallelSeconds: z.number(), tavilySeconds: z.number(),
+					parallelLimit: z.number(), tavilyLimit: z.number()
+				}).default({}),
 				provider: z.string().default('host'), // host | bocha | tavily | brave | searxng
 				apiKeys: z.dict(z.string()).default({}), // 每个搜索服务各存一个 key，切换不丢
 				baseURL: z.string().default(''), // SearXNG 地址

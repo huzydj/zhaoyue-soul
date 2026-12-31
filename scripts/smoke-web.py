@@ -197,6 +197,16 @@ export function apply(ctx) {
 const net = require('node:net');
 const connect = net.Socket.prototype.connect;
 const port = new URL(process.env.ZHAOYUE_API_BASE_URL).port;
+// Observe attempts at the transport boundary. The first ignores its timeout
+// until cancelled, and the second succeeds. Neither can reach a real account.
+const originalFetch = globalThis.fetch;
+globalThis.fetch = (url, options) => {
+  const first = String(url).startsWith('https://api.search.brave.com/');
+  if (!first && url !== 'https://api.tavily.com/search') return originalFetch(url, options);
+  require('node:fs').appendFileSync(process.env.HOME + '/attempts', first ? 'A' : 'B');
+  if (first) return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason)));
+  return Promise.resolve(Response.json({ results: [{ title: 'Offline sample', url: 'https://article.example/' }] }));
+};
 net.Socket.prototype.connect = function (...args) {
   const opts = Array.isArray(args[0]) ? args[0][0] : args[0];
   const model = opts.host === '127.0.0.1' && String(opts.port) === port;
@@ -712,6 +722,118 @@ def verify_channel_edits(page, home):
           "Bili nested fields failed to round-trip")
 
 
+def verify_web_search(page, home):
+    """Exercise the actual saved search/fetch contract without spending a real query."""
+    select_category(page, "模型")
+    page.locator("#fs-tab-conversation").click()
+    page.get_by_role("radio", name="联网搜索", exact=True).click()
+    form = page.locator(".fs-web")
+    action = lambda name: form.locator('[data-web-action="' + name + '"]')
+    limits = form.locator('[data-web-section="limits"]')
+    field = lambda engine, name: limits.locator(f'[data-web-engine="{engine}"] [data-web-field="{name}"]')
+    slot = lambda name: form.locator(f'[data-web-slot="{name}"]')
+    extract = form.locator('[data-web-section="fetch"]')
+    url = extract.locator('[data-web-field="url"]')
+
+    def persist():
+        with page.expect_response(lambda r: r.url.endswith("/models/config")) as response:
+            action("save").click()
+        data = response.value.json()
+        check(data.get("ok") and "fixture-" not in str(data["web"]), "save failed or an API key leaked")
+        return data["web"]
+
+    def engine(web, name):
+        return next(p for p in web["providers"] if p["id"] == name)
+
+    slot("primary").wait_for()
+    check("换关键词" not in form.inner_text() and "补查" not in form.inner_text(), "old follow-up control still visible")
+    limits.locator("summary").click()
+    check(field("parallel", "limit").input_value() == "" and field("tavily", "limit").input_value() == "2",
+          "legacy quota was lost")
+    action("swap").click()
+    field("parallel", "limit").fill("3")
+    field("tavily", "limit").fill("")
+    field("parallel", "seconds").fill("26")
+    check(action("save").is_disabled(), "invalid timeout accepted")
+    field("parallel", "seconds").fill("6")
+    web = persist()
+    check((web["primary"], web["secondary"]) == ("tavily", "parallel") and
+          engine(web, "parallel")["seconds"] == 6 and engine(web, "parallel")["limit"] == 3 and
+          engine(web, "tavily")["limit"] is None, "order or budgets incorrect")
+    with page.expect_response(lambda r: r.url.endswith("/models/state")):
+        action("refresh").click()
+    choose(page, "第二优先", "不回退")
+    check(persist()["secondary"] == "", "second slot cannot be cleared")
+    choose(page, "第二优先", "Brave Search")
+    secret = slot("secondary").locator('[data-web-field="key"] input')
+    secret.fill("fixture-brave-token")
+    choose(page, "第二优先", "Tavily（API）")
+    check(secret.input_value() == "", "a draft key followed a different provider")
+    secret.fill("fixture-tavily-token")
+    web = persist()
+    check(engine(web, "tavily-api")["hasApiKey"] and not engine(web, "brave")["hasApiKey"], "direct account mismatch")
+    slot("secondary").locator('[data-web-action="clear"]').click()
+    check(not engine(persist(), "tavily-api")["hasApiKey"], "could not clear direct key")
+    choose(page, "第一优先", "关闭搜索")
+    choose(page, "网页读取方式", "正文提取")
+    url.fill("http://127.0.0.1:8039/extract")
+    web = persist()
+    check(not web["primary"] and not web["secondary"] and web["fetch"]["mode"] == "extract" and
+          web["fetch"]["extractAvailable"], "page reads were coupled to search")
+    choose(page, "网页读取方式", "Open WebUI 代读")
+    check(url.input_value() == "http://127.0.0.1:8039/" and persist()["fetch"]["mode"] == "loader",
+          "Open WebUI and HTML extractor need different endpoint formats")
+    choose(page, "网页读取方式", "服务代读")
+    url.fill("http://reader.example/fetch")
+    check(action("save").is_disabled(), "unencrypted cloud URL accepted")
+    url.fill("https://reader.example/fetch")
+    extract.locator('[data-web-field="key"] input').fill("fixture-reader-token")
+    check(persist()["fetch"]["hasApiKey"], "missing cloud credential")
+    url.fill("https://other.example/read")
+    check(not persist()["fetch"]["hasApiKey"], "key was retained for another endpoint")
+    choose(page, "第一优先", "Parallel（MCP）")
+    choose(page, "第二优先", "SearXNG")
+    previous = page.viewport_size
+    page.set_viewport_size({"width": 390, "height": 844})
+    check(form.evaluate("e => e.scrollWidth <= e.clientWidth + 1"), "search form overflow on mobile")
+    page.set_viewport_size(previous)
+    action("undo").click()
+    check(not slot("primary").get_attribute("data-web-engine"), "undo did not restore disabled state")
+    choose(page, "第一优先", "Parallel（MCP）")
+    choose(page, "第二优先", "Tavily（MCP）")
+    choose(page, "网页读取方式", "关闭")
+    web = persist()
+    check(engine(web, "parallel")["limit"] == 3 and not any(p["usedToday"] for p in web["providers"]),
+          "switching engines changed limits or executed a search")
+    choose(page, "第一优先", "Brave Search")
+    choose(page, "第二优先", "Tavily（API）")
+    for name in ("primary", "secondary"):
+        slot(name).locator('[data-web-field="key"] input').fill("fixture-test-" + name)
+    if not limits.evaluate("e => e.open"):
+        limits.locator("summary").click()
+    field("brave", "seconds").fill("1")
+    persist()
+    for fallback in (True, False):
+        if not fallback:
+            choose(page, "第二优先", "不回退")
+            persist()
+            page.get_by_role("radio", name="对话与压缩", exact=True).click()
+            page.get_by_role("radio", name="联网搜索", exact=True).click()
+            check(not slot("secondary").get_attribute("data-web-engine"), "disabled fallback restored on reopen")
+        with page.expect_response(lambda r: r.url.endswith("/models/state")) as refreshed:
+            action("test").click()
+        report = form.locator('[data-web-field="result"]').inner_text()
+        check("超时" in report and ("Offline sample" in report) == fallback, "test result missed actual fallback reason")
+        usage = refreshed.value.json()["web"]
+        check(engine(usage, "brave")["usedToday"] == (1 if fallback else 2) and
+              engine(usage, "tavily-api")["usedToday"] == 1, "test consumed the wrong quota")
+        check((home / "attempts").read_text() == ("AB" if fallback else "ABA"), "unexpected fallback call")
+    choose(page, "第一优先", "Parallel（MCP）")
+    choose(page, "第二优先", "Tavily（MCP）")
+    persist()
+    page.get_by_role("radio", name="对话与压缩", exact=True).click()
+
+
 def verify_compaction(page):
     select_category(page, "模型")
     page.locator("#fs-tab-conversation").click()
@@ -1018,6 +1140,10 @@ def run_ui(url, chromium, home, bridge_port, models=False, demo=False, *, drawin
                 stage = "checking partial QQ and Bili settings"
                 verify_channel_edits(page, home)
                 print("QQ and Bili forms submitted just the edited fields, verified in the instance settings file.")
+                if bridge_port:
+                    stage = "checking search order, owner options and daily budgets"
+                    verify_web_search(page, home)
+                    print("Search, Fetch and simulated timeout passed. Attempts before/after clearing fallback: AB / A.")
             if drawing_port:
                 if not models:
                     page.get_by_role("button", name="伙伴", exact=True).first.click()
@@ -1152,7 +1278,7 @@ def main():
             if args.addons:
                 check(model.room_calls == [tools] and model.room_saw_web, "missing Web history, changed room tools or duplicate call")
                 if args.models:
-                    check("web_search" in tools and tools.isdisjoint({"fish_search", "web_search_more"}),
+                    check("web_search" in tools and tools.isdisjoint({"fish_search", "web_search_more", "web_fetch"}),
                           "incorrect search tools on the first bound turn")
             if args.models:
                 caps = model.background_caps

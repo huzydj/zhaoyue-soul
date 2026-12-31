@@ -174,16 +174,17 @@ export function registerAgentSections(agentCtx, deps) {
 					const sections = res.sections.filter(({ name, text }) =>
 						(!visible || !groupGuidance.has(name) || groupGuidance.get(name).some(tool => visible.has(tool))) &&
 						!(name === 'deployment:persona-prefix' && String(text).includes('You are a coding agent')) &&
-						!deps.hiddenToolSections?.has(name) && !(companion && companionHostSections.has(name)) &&
+						(!deps.hiddenToolSections?.has(name) || (visible && (name === 'tool:web_search' || name === 'tool:web_fetch'))) &&
+						!(companion && companionHostSections.has(name)) &&
 						!(name === 'machine-senses: guidance' && !keepMachine));
 					let contexts = res.contexts?.filter(({ name }) =>
 						!(companion && companionHostSections.has(name)) && (name !== 'machine-senses: current-machine' || keepMachine));
 					if (contexts?.some(entry => entry.name === 'fish-soul') && await deps.waitForRecall?.(context)) {
 						contexts = contexts.map(entry => entry.name === 'fish-soul' ? { ...entry, text: buildContextBlock(context) } : entry);
 					}
-					const search = companion && visible?.has('web_search') &&
+					const search = companion && (visible?.has('web_search') || visible?.has('web_fetch')) &&
 						deps.companionSearchChannel?.(context, choices);
-					return { ...res, sections: search ? companionSearchSections(sections, search) : sections, contexts };
+					return { ...res, sections: companionSearchSections(sections, search, visible), contexts };
 				} catch {
 					return res;
 				}

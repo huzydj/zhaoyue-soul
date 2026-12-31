@@ -16,6 +16,8 @@
     "./qq-document": "./qq-document.mjs",
     "./quirk-store": "./quirk-store.mjs",
     "./video-policy": "./video-policy.mjs",
+    "./web-search": "./web-search.mjs",
+    "./search-chain": "./search-chain.mjs",
     "./douyin": "./douyin.mjs"
   },
   "license": "(MIT AND Apache-2.0)"

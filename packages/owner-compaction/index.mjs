@@ -580,9 +580,8 @@ function historyProjection(scope, gateway, primaryOwner, event, bindingId) {
       bindingId, documents, signal, prefs: settings(gateway), previous: projected.get(session)?.window,
       discarded: gateway.replies?.get(agent.id)?.discardedQqDrafts });
     let messages = view.messages;
-    if (request.tools?.some(tool => tool.name === 'web_search') &&
-        gateway.soul?.companionSearchChannel?.({ agent, signal, turn: number })) {
-      messages = projectCompanionSearch(messages);
+    if (request.tools && gateway.soul?.companionSearchChannel?.({ agent, signal, turn: number })) {
+      messages = projectCompanionSearch(messages, request.tools);
     }
     rememberProjection(session, view.original, messages, view.window);
     return { messages, breakpoints: final => stableQuestions(final, session, number, 'private:' + gateway.masterQq?.()) };

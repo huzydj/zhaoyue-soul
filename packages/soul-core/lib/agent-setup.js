@@ -3,18 +3,18 @@
 import { INBOX_DOC_TOOL } from '@zhaoyue-soul/shared/qq-document';
 import { importDshPackage } from './hostdeps.mjs';
 import { service } from './gateway-util.js';
-import { ownSearchReady, webSearchConfig } from './websearch.js';
+import { webSearchConfig } from './websearch.js';
 import { AgentScopes } from './hook-scope.js';
 import { CompanionSetupError } from './gateway-constants.js';
 import { isDesktopTerminalTool } from './device-policy.js';
 import {
-	CHAT_TOOLS, WEB_TOOLS, OWN_WEB_TOOL, MASTER_COMPANION_GLOBAL_ALLOW, MEMORY_TOOLS, OWNER_TOOLS,
+	CHAT_TOOLS, OWN_WEB_TOOL, RETIRED_SEARCH_TOOL, MASTER_COMPANION_GLOBAL_ALLOW, MEMORY_TOOLS, OWNER_TOOLS,
 	SCHEDULE_TOOLS, defaultHostDenied, HIDDEN_CHAT_SECTIONS
 } from './tool-catalog.js';
 
 export function createAgentSetup({
 	ctx, getConfig, log, isMasterChannel, isSlimOwner, sessionOpenFor, extensions, ownerToolNames = () => extensions?.ownerToolNames() ?? [],
-	toolCatalog, reminderAllowed, attachSections
+	toolCatalog, reminderAllowed, attachSections, webConfig
 }) {
 	const scopes = new AgentScopes();
 
@@ -144,10 +144,12 @@ export function createAgentSetup({
 				// extension just because it was registered in the global layer.
 				const extra = new Set(ownerToolNames());
 				selected = definitions.filter(({ name }) => {
+					// Only the verified owner's live catalog can grant page reads.
+					if (name === 'web_fetch') return false;
 					if (!master && (extra.has(name) || name === INBOX_DOC_TOOL)) return false;
 					if (!master && SCHEDULE_TOOLS.includes(name)) return reminderAllowed?.(agent.id, name);
 					if (!open) return master ? MEMORY_TOOLS.has(name) : CHAT_TOOLS.includes(name) ||
-						WEB_TOOLS.includes(name) || name === OWN_WEB_TOOL;
+						name === 'web_search' || name === OWN_WEB_TOOL;
 					if (!slim) return masterDenyTools === false || !defaultHostDenied(name);
 					return master ? OWNER_TOOLS.has(name) || name === INBOX_DOC_TOOL || extra.has(name)
 						: MASTER_COMPANION_GLOBAL_ALLOW.includes(name);
@@ -155,11 +157,11 @@ export function createAgentSetup({
 			}
 			// Quota is enforced at execution, never when building a cache
 			// prefix. Show only the configured route in live and idle views.
-			const web = webSearchConfig(webSettings);
+			const web = webConfig?.() ?? webSearchConfig(webSettings);
 			selected = selected.filter(({ name }) => {
-				if (WEB_TOOLS.includes(name)) return web.enabled && web.provider === 'host';
-				if (name === OWN_WEB_TOOL) return web.enabled && ownSearchReady(web);
-				return true;
+				if (name === 'web_search') return web.enabled && web.provider === 'host';
+				if (name === OWN_WEB_TOOL) return web.enabled && web.provider === 'custom';
+				return name !== RETIRED_SEARCH_TOOL;
 			});
 			const shown = new Set(selected.map(tool => tool.name));
 			for (const { name } of definitions) {

@@ -16,7 +16,7 @@ import {
 	insertMemory, nearDuplicateSync, refreshDuplicateMemory, reinforce, PROFILE_FIELDS, updateMasterProfileField
 } from './soul-memory.js';
 import { browseHistory, shanghaiDayStart } from './browse-history.js';
-import { ownSearchReady, formatSearch } from './websearch.js';
+import { formatSearch } from './websearch.js';
 import { recall, prepareQueryVector, automaticEmbeddingTimeout } from './retrieval.js';
 import {
 	findWorkByNormalizedTitle, formatMediaToolLine, getMediaWork, normalizeMediaKind,
@@ -563,7 +563,7 @@ export function registerCoreTools(deps) {
 		}
 	});
 
-	// ── 工具：fish_search（自己填 key 的搜索服务；只在鱼的聊天会话里能用，开关 / 次数由上面的护栏管）──
+	// 无原生路由时，使用同一套搜索顺序和额度。
 	register({
 		name: OWN_WEB_TOOL,
 		description: '上网搜一下（新闻、比赛、新出的东西、没听过的梗等你不知道或可能过时的事），返回几条标题和摘要。',
@@ -576,7 +576,7 @@ export function registerCoreTools(deps) {
 			if ((audienceFor(id)?.toolOrigin || isMasterPrivateToolSession(id)) && !canEditLongtermSetting(toolCtx))
 				return LONGTERM_SETTING_DENIED;
 			const w = webConfig();
-			if (!ownSearchReady(w)) return '搜索服务没配好（设置页「模型」→ 上网查），这次查不了，不知道就直说。';
+			if (!w.enabled || w.provider === 'host') return '搜索已关闭或已切换工具。';
 			const q = String(args.query ?? '').trim();
 			try {
 				return formatSearch(q, await runWebSearch(q, { signal: toolCtx?.signal }));

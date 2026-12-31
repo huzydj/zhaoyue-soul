@@ -121,6 +121,7 @@ export class ChatGateway {
 		this.inbound.onRevoke((channelId, messageId) => this.outbox.cancelDraw(channelId, messageId));
 		this.agentSetup = createAgentSetup({
 			ctx, getConfig, log: this.log,
+			webConfig: () => this.soul?.webConfig?.(),
 			isMasterChannel: id => this.isMasterChannel(id),
 			isSlimOwner: id => this.isSlimOwner(id),
 			sessionOpenFor: id => this.sessionOpenFor(id),

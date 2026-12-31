@@ -7,6 +7,8 @@ import { Readable } from 'node:stream';
 import { groupInboxFor } from '../lib/qq-group-inbox.js';
 import { SnowLumaChannel } from '../lib/channels/snowluma.js';
 import { insertChatSession } from '../lib/storage/sessions.js';
+import { setKv } from '../lib/storage/kv.js';
+import { civilDate } from '../lib/civil-time.js';
 import { apply, Config } from '../lib/index.js';
 import { getLocalVideoLimits, setLocalVideoLimits } from '@zhaoyue-soul/shared/video';
 import { installTestPersona } from './persona-fixture.mjs';
@@ -167,6 +169,153 @@ test('panel reads the effective permission mode, live QQ heat and workspace stic
 	assert.equal(groups.find(group => group.groupId === '12345').heat?.count, 1);
 });
 
+test('旧路由升级为两个可选位置，主备独立计次，密钥不回显，清空后重启仍保持关闭', async t => {
+	let saved;
+	for (const restart of [false, true]) await t.test(restart ? 'reloaded' : 'legacy', async t => {
+		const f = fixture(t);
+		const path = join(f.home, 'fish-soul-config.json');
+		if (restart) writeFileSync(path, saved);
+		const previous = f.ctx.get;
+		const web = { searchProviderEnv: 'parallel-deepseek-tavily', selectFetchProvider: () => ({ id: 'fish-local-extract' }) };
+		f.ctx.get = name => name === 'web' ? web : previous(name);
+		const get = f.ctx.tools.get;
+		const calls = [];
+		f.ctx.tools.get = id => id === 'mcp__parallel__web_search' ? {
+			execute() {
+				calls.push('parallel');
+				return { structuredContent: { results: [] } };
+			}
+		} : get(id);
+		const key = 'fixture-search-secret', bearer = 'fixture-page-secret';
+		t.mock.method(globalThis, 'fetch', async (url, options) => {
+			assert.equal(options.redirect, 'error');
+			if (url.startsWith('https://api.search.brave.com/')) {
+				assert.equal(options.headers['X-Subscription-Token'], key);
+				calls.push('brave');
+				return Response.json({ web: { results: [{ title: 'one', url: 'https://one.example' }] } });
+			}
+			throw Error('unexpected fetch');
+		});
+		await apply(f.ctx, Config({ ...quiet, tools: { web: { enabled: true, perDay: 2 } } }));
+		assert.deepEqual(f.errors, []);
+		const read = async () => (await f.status('/models/state')).body.web;
+		const save = async input => (await f.status('/models/config', { web: input })).body;
+		const provider = (state, id) => state.providers.find(p => p.id === id);
+		const query = () => f.gateway.soul.searchWeb({ query: 'fixture' });
+		const first = await read();
+		assert.equal(first.fetch.available, true);
+		assert.equal(first.fetch.extractAvailable, true);
+		assert.equal(first.providers.some(p => p.id === 'host'), false);
+		assert.equal(provider(first, 'parallel').ready, true);
+		assert.equal(provider(first, 'tavily').ready, false);
+		assert.deepEqual(calls, []);
+		if (restart) {
+			assert.deepEqual([first.primary, first.secondary], ['', '']);
+			assert.equal(provider(first, 'brave').hasApiKey, true);
+			assert.equal(provider(first, 'parallel').limit, 1);
+			assert.equal(provider(first, 'tavily').limit, null);
+			assert.equal(first.fetch.mode, 'extract');
+			assert.equal(f.gateway.soul.webConfig().allowFetch, true);
+			assert.equal(f.gateway.soul.webFetch().apiKey, bearer);
+			assert.ok(!JSON.stringify(first).includes(bearer));
+			await assert.rejects(query(), /关闭/);
+			assert.deepEqual(calls, []);
+			return;
+		}
+		assert.deepEqual([first.primary, first.secondary, first.fetch.mode], ['parallel', 'tavily', 'off']);
+		assert.equal(provider(first, 'parallel').limit, null);
+		assert.equal(provider(first, 'tavily').limit, 2);
+		assert.equal('allowMore' in first || 'routing' in first, false);
+		setKv(f.gateway.db, 'web.count.' + civilDate(Date.now()) + '.tavily', 1);
+		assert.equal(provider(await read(), 'tavily').usedToday, 1);
+		const config = await save({ primary: 'parallel', secondary: 'brave', engines: {
+			parallel: { limit: 1 }, brave: { apiKey: key, seconds: 22, limit: 2 }, tavily: { limit: null }
+		} });
+		assert.equal(config.ok, true);
+		assert.ok(!JSON.stringify(config).includes(key));
+		const hit = (await f.status('/web/test', { query: 'fixture' })).body;
+		assert.equal(hit.provider, 'brave');
+		assert.deepEqual(hit.attempts, [{ id: 'parallel', status: 'empty' }, { id: 'brave', status: 'ok' }]);
+		assert.equal(hit.count, 1);
+		assert.deepEqual(calls, ['parallel', 'brave']);
+		await Promise.all([query(), query()]);
+		assert.deepEqual(calls, ['parallel', 'brave', 'brave']);
+		assert.equal(provider(await read(), 'brave').usedToday, 2);
+		assert.equal((await save({ primary: 'brave', secondary: '' })).web.secondary, '');
+		assert.match((await query()).content, /额度已用完/);
+		assert.equal((await save({ primary: 'tavily-api', engines: { 'tavily-api': { apiKey: key } } })).web.secondary, '');
+		const cleared = (await save({ engines: { 'tavily-api': { apiKey: '' } } })).web;
+		assert.equal(provider(cleared, 'tavily-api').hasApiKey, false);
+		assert.equal(provider(cleared, 'tavily').usedToday, 1);
+		assert.equal(provider(cleared, 'brave').hasApiKey, true);
+		await save({ primary: '', secondary: '', fetch: { mode: 'remote', url: 'https://read.example/get', apiKey: bearer } });
+		assert.equal((await read()).fetch.hasApiKey, true);
+		assert.equal(f.gateway.soul.webFetch().keyURL, 'https://read.example/get');
+		const moved = await save({ fetch: { url: 'https://elsewhere.example/get' } });
+		assert.equal(moved.web.fetch.hasApiKey, false);
+		assert.equal(readFileSync(path, 'utf8').includes(bearer), false);
+		const local = await save({ fetch: { mode: 'extract', url: 'http://127.0.0.1:8039/extract', apiKey: bearer } });
+		assert.equal(local.web.fetch.hasApiKey, true);
+		assert.ok(!JSON.stringify(local).includes(bearer));
+		assert.equal((await f.status('/web/test', { query: 'fixture' })).body.ok, false);
+		web.selectFetchProvider = () => ({ id: 'http' });
+		assert.equal(f.gateway.soul.webConfig().allowFetch, false);
+		saved = readFileSync(path, 'utf8');
+		for (const invalid of [null, { primary: 'unknown' }, { enabled: true }, { allowMore: true }, { apiKey: 'x' },
+			{ primary: 'host' }, { primary: '', secondary: 'brave' }, { primary: 'brave', secondary: 'brave' },
+			{ primary: 'brave', secondary: 'searxng', engines: { searxng: { seconds: 40 } } },
+			{ engines: { parallel: { limit: -1 } } }, { engines: { tavily: { apiKey: 'x' } } },
+			{ engines: { unknown: {} } }, { engines: { parallel: { seconds: 26 } } }, { engines: { brave: { seconds: 46 } } },
+			{ engines: { searxng: { baseURL: 'https://x:y@host.example/' } } }, { fetch: { mode: 'other' } },
+			...['', 'https://name:pass@host.example/', 'http://x.example', 'http://127.0.0.1:8039/extract?key=no',
+				'https://169.254.169.254/', 'https://x.local/', 'file:///url'].map(url => ({ primary: 'parallel', fetch: { mode: 'remote', url } }))]) {
+			assert.equal((await save(invalid)).ok, false, JSON.stringify(invalid));
+		}
+		assert.equal(readFileSync(path, 'utf8'), saved);
+		const tomorrow = Date.now() + 86_400_000;
+		const time = t.mock.method(Date, 'now', () => tomorrow);
+		assert.equal(provider(await read(), 'brave').usedToday, 0);
+		assert.equal((await save({ primary: 'brave' })).ok, true);
+		assert.equal((await query()).provider, 'brave');
+		time.mock.restore();
+	});
+});
+
+test('没有插件也能组合直连搜索，继承原 Tavily API 密钥和历史用量，不自动借用 DSH', async t => {
+	const f = fixture(t);
+	const path = join(f.home, 'fish-soul-config.json');
+	writeFileSync(path, JSON.stringify({ tools: { web: { apiKeys: { tavily: 'fixture-direct', brave: 'fixture-other' } } } }));
+	const calls = [];
+	t.mock.method(globalThis, 'fetch', async (url, options) => {
+		calls.push(new URL(url).hostname);
+		if (url.startsWith('https://api.tavily.com/')) {
+			assert.equal(options.headers.Authorization, 'Bearer fixture-direct');
+			return Response.json({ results: [] });
+		}
+		return Response.json({ results: [{ url: 'https://fixture.example/', title: 'ok' }] });
+	});
+	await apply(f.ctx, Config({ ...quiet, tools: { web: { enabled: true, provider: 'tavily',
+		baseURL: 'https://searx.example/', perDay: 2, timeoutSeconds: 32 } } }));
+	setKv(f.gateway.db, 'web.count.' + civilDate(Date.now()), 1);
+	const state = (await f.status('/models/state')).body.web;
+	assert.equal(state.primary, 'tavily-api');
+	assert.equal(state.secondary, '');
+	assert.equal(state.providers.find(p => p.id === 'tavily-api').usedToday, 1);
+	assert.equal((await f.status('/models/config', { web: { secondary: 'searxng' } })).body.ok, false);
+	assert.equal((await f.status('/models/config', { web: { secondary: 'searxng', engines: { searxng: { seconds: 12 } } } })).body.ok, true);
+	assert.equal(f.gateway.soul.webConfig().provider, 'custom');
+	const request = () => f.gateway.soul.searchWeb({ query: 'fixture' });
+	assert.equal((await request()).provider, 'searxng');
+	assert.equal((await request()).provider, 'searxng');
+	assert.deepEqual(calls, ['api.tavily.com', 'searx.example', 'searx.example']);
+	await f.status('/models/config', { web: { engines: { 'tavily-api': { apiKey: '' } } } });
+	assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).tools.web.apiKeys, { brave: 'fixture-other' });
+	assert.equal(readFileSync(path, 'utf8').includes('fixture-direct'), false);
+	assert.equal((await f.status('/models/config', { web: { primary: 'bocha', secondary: '' } })).body.ok, true);
+	assert.deepEqual((await request()).sources, []);
+	assert.equal(calls.length, 3);
+});
+
 for (const field of ['localVideoMaxMiB', 'localVideoMaxSeconds']) {
 	test('local video limits inherit launch settings across a panel edit and restart: ' + field, async t => {
 		const before = getLocalVideoLimits();
@@ -191,7 +340,7 @@ for (const field of ['localVideoMaxMiB', 'localVideoMaxSeconds']) {
 				const initial = await snapshot();
 				const result = await f.status('/models/config', { web: { [field]: size ? 32 : 120 } });
 				assert.equal(result.body.ok, true);
-				const unrelated = await f.status('/models/config', { web: { perDay: 3 } });
+				const unrelated = await f.status('/models/config', { web: { engines: { tavily: { limit: 3 } } } });
 				assert.equal(unrelated.body.web[field], size ? 32 : 120);
 				saved = readFileSync(path, 'utf8');
 				assert.equal(JSON.parse(saved).tools.web[field], size ? 32 : 120);

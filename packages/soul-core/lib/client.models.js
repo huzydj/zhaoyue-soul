@@ -19,9 +19,14 @@ window.__ModuleLoader__.load({
 
 		function useLoad(api, path) {
 			const [data, setData] = react.useState(null);
-			const load = react.useCallback(async () => { const r = await api("GET", path); if (r?.ok !== false) setData(r); else setData((d) => d ?? { error: r?.error ?? "读取失败" }); }, [api, path]);
+			const load = react.useCallback(async () => {
+				const r = await api("GET", path);
+				if (r?.ok !== false) setData(r);
+				else setData((d) => d ?? { error: r?.error ?? "读取失败" });
+				return r;
+			}, [api, path]);
 			react.useEffect(() => { load(); }, [load]);
-			return [data, load];
+			return [data, load, setData];
 		}
 
 		/** 选择一层只改这一层，实际生效值由服务端计算。 */
@@ -256,85 +261,258 @@ window.__ModuleLoader__.load({
 							h("span", null, fmtCost(x.cost))))))));
 		}
 
-		/** 上网查：DSH 自带的 web_search，或自己填 key 的搜索服务（博查 / Tavily / Brave / SearXNG） */
-		function Web({ data, api, notify, load, ui }) {
-			const { h, Group, Row, Switch, Num, Muted, State, Select, Secret, Input, Button, Seg } = ui;
-			const w = data.web ?? {};
-			const providers = w.providers ?? [{ id: "host", label: "DSH 自带" }];
-			const cur = providers.find((p) => p.id === (w.provider ?? "host")) ?? providers[0];
-			const [perDay, setPerDay] = react.useState(w.perDay ?? 20);
-			const [key, setKey] = react.useState("");
-			const [baseURL, setBaseURL] = react.useState(w.baseURL ?? "");
-			const [extractURL, setExtractURL] = react.useState(w.extractURL ?? "");
-			const [videoUrl, setVideoUrl] = react.useState(w.videoSummarizerURL ?? "");
-			const [lvMiB, setLvMiB] = react.useState(w.localVideoMaxMiB ?? 32);
-			const [lvSec, setLvSec] = react.useState(w.localVideoMaxSeconds ?? 120);
-			react.useEffect(() => { setExtractURL(w.extractURL ?? ""); }, [w.extractURL]);
-			react.useEffect(() => { setVideoUrl(w.videoSummarizerURL ?? ""); }, [w.videoSummarizerURL]);
-			react.useEffect(() => { setLvMiB(w.localVideoMaxMiB ?? 32); }, [w.localVideoMaxMiB]);
-			react.useEffect(() => { setLvSec(w.localVideoMaxSeconds ?? 120); }, [w.localVideoMaxSeconds]);
-			const [busy, setBusy] = react.useState(false);
+		// The server owns endpoint policy. Reject obvious typos and embedded credentials before posting.
+		function webAddress(value, service = false) {
+			if (!/^https?:\/\/[^@\s?#]+$/i.test(value)) return false;
+			try {
+				const url = new URL(value);
+				if (url.port === "0") return false;
+				return !service || url.protocol === "https:" ||
+					/^(localhost|127\.0\.0\.1|\[::1\]|(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+)$/.test(url.hostname);
+			} catch { return false; }
+		}
+
+		function WebSearch({ w, api, notify, load, saved, ui }) {
+			const { h, Group, Row, Muted, State, Select, Secret, Input, Button, Seg, Tag } = ui;
+			const [edits, setEdits] = react.useState({});
+			const [busy, setBusy] = react.useState("");
 			const [result, setResult] = react.useState(null);
-			async function save(p) {
-				const r = await api("POST", "/models/config", { web: { enabled: w.enabled, perDay: Number(perDay), ...p } });
-				if (r?.ok) { if (p.apiKey !== undefined) setKey(""); load(); } else notify(r?.error ?? "保存失败");
+			const form = { ...w, ...edits };
+			const provider = id => w.providers.find(p => p.id === id);
+			const { primary, secondary } = form;
+			const edit = fields => {
+				if (busy) return;
+				setResult(null);
+				setEdits({ ...edits, ...fields });
+			};
+			function order(first, second) {
+				// Drafts follow a service when swapping. Drop all fields of a deselected service, especially its key.
+				const engines = Object.fromEntries(Object.entries(edits.engines ?? {}).filter(([id]) => id === first || id === second));
+				edit({ primary: first, secondary: first ? second : "", engines });
 			}
-			async function saveSessionAllow(v) { // #37 会话工具放行档位
-				const r = await api("POST", "/models/config", { sessionAllow: v });
-				if (!r?.ok) notify(r?.error ?? "保存失败");
-				else load();
+			function choose(first, id) {
+				if (id && id === (first ? secondary : primary)) {
+					if (secondary) order(secondary, primary);
+				} else if (first) order(id, id ? secondary : "");
+				else if (primary) order(primary, id);
 			}
-			async function test() {
-				setBusy(true); setResult(null);
-				const r = await api("POST", "/web/test", { query: "今天有什么新闻" });
-				setBusy(false);
-				if (!r?.ok) { notify(r?.error ?? "没搜成"); return; }
-				setResult(r);
+
+			const body = {}, web = {}, engines = {};
+			let error, total = 0;
+			if (primary !== w.primary || secondary !== w.secondary) Object.assign(web, { primary, secondary });
+			if (form.sessionAllow !== w.sessionAllow) body.sessionAllow = form.sessionAllow;
+			function number(base, values, patch, update, key, label, min, max) {
+				const optional = key === "limit";
+				const value = String(values[key] ?? "");
+				const n = optional && value === "" ? null : Number(value);
+				const invalid = n !== null && (!/^\d+$/.test(value) || n < min || n > max);
+				if (invalid) error ??= label + "请填 " + min + "–" + max + " 的整数" + (optional ? "，留空不限" : "");
+				if (n !== base[key]) patch[key] = n;
+				return Input({ value, className: "num", inputMode: "numeric", placeholder: optional ? "不限" : "",
+					"data-web-field": key, "aria-label": label, "aria-invalid": invalid, disabled: !!busy, onChange: e => update({ [key]: e.target.value }) });
 			}
-			const own = cur.id !== "host";
-			const routed = w.routedUsage;
-			const why = cur.id === "host" ? "DSH 里没有联网搜索工具（web_search），可以换成自己的搜索服务" : cur.needsBaseURL ? "先填 SearXNG 地址" : "先填 API Key";
-			return h(react.Fragment, null, Group({ title: "上网查" },
-				Row({ title: "聊天时可以上网查", meta: w.available ? undefined : why },
-					w.enabled && w.available && !routed ? State(w.usedToday >= w.perDay ? "warning" : "done", `今天 ${w.usedToday}/${w.perDay}`) : null,
-					h(Switch, { label: "聊天时可以上网查", checked: w.enabled === true, disabled: !w.available && !w.enabled, onChange: (v) => save({ enabled: v }) })),
-				Row({ title: "聊天会话能用哪些工具", desc: "「只对主人放开」覆盖 Web 主会话、主人 QQ、已验证桌宠和通过声纹验证的房间语音。「全放开」还会扩大其他聊天的权限。B 站主人私信始终没有工具。已有会话须重开，run_code 始终不放行。" },
-					Seg({ label: "聊天会话能用哪些工具", value: w.sessionAllow ?? "memory", onChange: (v) => saveSessionAllow(v), options: [
-						{ value: "memory", label: "只记忆+上网" }, { value: "master", label: "只对主人放开" }, { value: "all", label: "全放开" }
-					] })),
-				Row({ title: "搜索服务", desc: cur.id === "host" && w.hostState === "unknown" ? `${cur.hint}。插件这边检测不到不代表没有（DSH 的联网工具常按会话挂载），打开后问她一件最近的事试试；查成过一次这里会显示「用过」` : cur.hint },
-					Select({ value: cur.id, "aria-label": "搜索服务", onChange: (e) => { setResult(null); save({ provider: e.target.value }); } },
-						...providers.map((p) => h("option", { key: p.id, value: p.id }, p.id === "host" && w.hostState === "unknown" ? `${p.label}（没检测到）` : p.id === "host" && w.hostState === "seen" ? `${p.label}（用过）` : p.label)))),
-				own && cur.needsKey ? Row({ title: "API Key" },
-					w.hasApiKey && !key ? State("done", "已填") : null,
-					h(Secret, { label: "API Key", value: key, placeholder: w.hasApiKey ? w.apiKeyMasked : "粘贴 key", onChange: (e) => setKey(e.target.value), onBlur: () => { if (key.trim() !== "") save({ apiKey: key.trim() }); } })) : null,
-				own && cur.needsBaseURL ? Row({ title: "SearXNG 地址" },
-					Input({ value: baseURL, placeholder: "http://127.0.0.1:8080", "aria-label": "SearXNG 地址", onChange: (e) => setBaseURL(e.target.value), onBlur: () => { if (baseURL !== (w.baseURL ?? "")) save({ baseURL }); } })) : null,
-				own && w.available ? Row({ title: "测一下", meta: result ? `搜到 ${result.count} 条 · ${(result.latencyMs / 1000).toFixed(1)} 秒${result.results?.[0] ? ` · 第一条：${result.results[0].title}` : ""}` : undefined, desc: "搜一次「今天有什么新闻」，不算今天的次数" },
-					Button({ disabled: busy, onClick: test }, busy ? "搜索中" : "测一下")) : null,
-				w.enabled && routed ? Row({ title: "Parallel 搜索" }, Muted("由 Parallel 服务端限流")) : null,
-				w.enabled && !own ? Row({ title: "网页读取" }, Muted("无每日次数上限")) : null,
-				w.enabled && routed ? Row({ title: "今日用量", stack: true },
-					...[['deepseek', 'DeepSeek'], ['tavily', 'Tavily']].map(([id, label]) =>
-						State(routed[id] >= w.perDay ? "warning" : "done", `${label} ${routed[id]}/${w.perDay}`))) : null,
-				w.enabled ? Row({ title: routed ? "每项每天最多" : "每天最多" }, Num({ min: 0, max: 500, value: perDay, "aria-label": "每天最多", onChange: (e) => setPerDay(e.target.value), onBlur: () => save({}) }), Muted("次")) : null),
-				Group({ title: "辅助服务与本地视频" },
-					Row({ title: "视频分镜服务地址", hint: `留空沿用环境变量或默认地址（当前：${w.effectiveVideoSummarizerURL || "http://127.0.0.1:8016"}）。修改后立即生效。`, stack: true },
-						Input({ value: videoUrl, placeholder: "http://127.0.0.1:8016", "aria-label": "视频分镜服务地址",
-							onChange: e => setVideoUrl(e.target.value),
-							onBlur: () => { if (videoUrl.trim() !== (w.videoSummarizerURL ?? "")) save({ videoSummarizerURL: videoUrl.trim() }); } })),
-					Row({ title: "网页正文提取地址", hint: "留空沿用环境变量或默认 http://127.0.0.1:8039/extract（支持本机与局域网私网地址）。", stack: true },
-						Input({ value: extractURL, placeholder: "http://127.0.0.1:8039/extract", "aria-label": "网页正文提取地址",
-							onChange: e => setExtractURL(e.target.value),
-							onBlur: () => { if (extractURL.trim() !== (w.extractURL ?? "")) save({ extractURL: extractURL.trim() }); } })),
-					Row({ title: "本地视频最大体积", hint: "范围 1–256 MiB，默认 32 MiB，保存后立即生效。" },
-						Num({ min: 1, max: 256, value: lvMiB, "aria-label": "本地视频最大体积",
-							onChange: e => setLvMiB(e.target.value),
-							onBlur: () => { const n = Number(lvMiB); if (Number.isInteger(n) && n >= 1 && n <= 256 && n !== w.localVideoMaxMiB) save({ localVideoMaxMiB: n }); } }), Muted("MiB")),
-					Row({ title: "本地视频最长抽帧", hint: "范围 1–1800 秒，默认 120 秒，保存后立即生效。" },
-						Num({ min: 1, max: 1800, value: lvSec, "aria-label": "本地视频最长抽帧",
-							onChange: e => setLvSec(e.target.value),
-							onBlur: () => { const n = Number(lvSec); if (Number.isInteger(n) && n >= 1 && n <= 1800 && n !== w.localVideoMaxSeconds) save({ localVideoMaxSeconds: n }); } }), Muted("秒"))));
+			const keyValue = draft => draft?.clearKey ? "" : draft?.apiKey?.trim() || undefined;
+			function secret(name, current, draft, update, key) {
+				const title = name ? "API Key" : "Bearer Key（选填）";
+				const label = name ? name + " " + title : title;
+				const value = draft.apiKey ?? "";
+				return h("div", { className: "fs-web-secret", "data-web-field": "key" },
+					h("div", { className: "fs-web-line" }, Muted(title + (current?.hasApiKey && !draft.clearKey ? " · 留空保留" : "")),
+						current?.hasApiKey && !value.trim() ? Button({ variant: "ghost", disabled: !!busy, "data-web-action": "clear",
+							onClick: () => update({ clearKey: !draft.clearKey }) }, draft.clearKey ? "取消清除" : "清除密钥") : null),
+					h(Secret, { key, label, value, disabled: !!busy || draft.clearKey,
+						placeholder: draft.clearKey ? "保存后清除密钥" : current?.hasApiKey ? current.apiKeyMasked : "未填写",
+						onChange: e => update({ apiKey: e.target.value }) }));
+			}
+
+			const limits = [];
+			function slot(first) {
+				const name = first ? "第一优先" : "第二优先";
+				const id = first ? primary : secondary;
+				const p = provider(id);
+				const draft = edits.engines?.[id] ?? {};
+				const update = fields => edit({ engines: { ...edits.engines, [id]: { ...draft, ...fields } } });
+				const select = Select({ value: id, "aria-label": name, disabled: !!busy || (!first && !primary),
+					onChange: e => choose(first, e.target.value) },
+					h("option", { value: "" }, first ? "关闭搜索" : "不回退"),
+					...w.providers.map(item => h("option", { key: item.id, value: item.id,
+						disabled: !first && !secondary && item.id === primary }, item.label)));
+				const attrs = { className: "fs-web-slot", "data-web-slot": first ? "primary" : "secondary", "data-web-engine": id };
+				if (!p) return h("div", attrs, h("b", null, name), select);
+
+				const values = { ...p, ...draft }, patch = {};
+				const apiKey = keyValue(draft);
+				if (p.needsKey && apiKey !== undefined) patch.apiKey = apiKey;
+				const address = p.needsBaseURL && p.label + " 地址";
+				if (address && values.baseURL.trim() !== p.baseURL) {
+					patch.baseURL = values.baseURL.trim();
+					if (patch.baseURL && !webAddress(patch.baseURL)) error ??= address + "须为 HTTP(S) 地址，不能包含账号、参数或片段";
+				}
+				const timeout = id !== "host" || !!secondary;
+				const max = p.needsKey || p.needsBaseURL ? 45 : 25;
+				if (timeout) total += Number(values.seconds);
+				limits.push(Row({ key: id, title: p.label },
+					h("span", { className: "fs-web-field", "data-web-engine": id }, Muted("每日上限"),
+						number(p, values, patch, update, "limit", p.label + " 每日上限", 0, 500)),
+					timeout ? h("span", { className: "fs-web-field", "data-web-engine": id }, Muted("超时"),
+						number(p, values, patch, update, "seconds", p.label + " 超时秒数", 1, max), Muted("秒")) : null));
+				if (Object.keys(patch).length) engines[id] = patch;
+
+				const cap = values.limit === "" || values.limit == null ? null : Number(values.limit);
+				const status = patch.apiKey !== undefined || patch.baseURL !== undefined ? State("idle", "待保存")
+					: p.ready == null ? State("idle", "待确认") : p.ready ? State("done", p.needsKey || p.needsBaseURL ? "已配置" : "已接入") : State("warning", "未接入");
+				const exhausted = cap != null && p.usedToday >= cap;
+				return h("div", attrs,
+					h("div", { className: "fs-web-line" }, h("b", null, name), status),
+					select,
+					h("div", { className: "fs-web-line", "data-web-field": "usage" },
+						h("span", null, "今日 " + p.usedToday + (cap > 0 ? " / " + cap : "") + " 次"),
+						exhausted ? State("warning", cap === 0 ? "已禁用" : "已用完") : cap == null ? Muted("不限") : null),
+					p.needsKey ? secret(p.label, p, draft, update, id) : null,
+					address ? h("label", null, Muted(address),
+						Input({ value: values.baseURL, "aria-label": address, "data-web-field": "baseURL", disabled: !!busy,
+							placeholder: "http://127.0.0.1:8080", onChange: e => update({ baseURL: e.target.value }) })) : null,
+					!p.ready && p.hint ? h("span", { className: "fs-visible-hint" }, p.hint) : null);
+			}
+			const slots = h("div", { className: "fs-web-slots" }, slot(true), slot(false));
+			if (Object.keys(engines).length) web.engines = engines;
+			if (total > 55) error ??= "两项超时合计不能超过 55 秒，请调整「每日上限与超时」";
+
+			const fetch = { ...w.fetch, ...edits.fetch };
+			const { mode } = fetch;
+			const service = mode === "extract" || mode === "remote" || mode === "loader";
+			const local = "http://127.0.0.1:8039/";
+			const example = { extract: local + "extract", loader: local, remote: "https://example.com/read" };
+			function selectFetch(next) {
+				let address = fetch.url;
+				if (!address || address === local || address === local + "extract") {
+					if (next === "loader" || next === "extract") address = example[next];
+					if (next === "remote") address = "";
+				}
+				edit({ fetch: { mode: next, url: address } });
+			}
+			const url = fetch.url.trim();
+			const changedTarget = mode !== w.fetch.mode || (service && url !== w.fetch.url);
+			const invalidURL = service && !webAddress(url, true);
+			if (invalidURL) error ??= "请填写本机或局域网 HTTP(S) 地址，云端请用 HTTPS。不能包含账号、参数或片段。";
+			// Bind new credentials to the displayed destination even if a different tab has changed the address.
+			const apiKey = keyValue(edits.fetch);
+			if (changedTarget) web.fetch = service ? { mode, url } : { mode };
+			if (service && apiKey !== undefined) web.fetch = { mode, url, apiKey };
+			const fetchKey = service && secret("", changedTarget ? null : w.fetch, edits.fetch ?? {},
+				fields => edit({ fetch: { ...edits.fetch, ...fields } }), mode + ":" + url);
+			const videoURL = (form.videoSummarizerURL ?? "").trim();
+			if (videoURL !== (w.videoSummarizerURL ?? "")) {
+				web.videoSummarizerURL = videoURL;
+				if (videoURL && !webAddress(videoURL)) error ??= "视频分镜服务须为 HTTP(S) 地址，不能包含账号、参数或片段";
+			}
+			const size = number(w, form, web, edit, "localVideoMaxMiB", "本地视频最大体积", 1, 256);
+			const duration = number(w, form, web, edit, "localVideoMaxSeconds", "本地视频最长抽帧", 1, 1800);
+			if (Object.keys(web).length) body.web = web;
+			const dirty = !!error || !!body.web || !!body.sessionAllow;
+			async function save() {
+				if (busy || !dirty || error) return;
+				setBusy("save");
+				try {
+					const r = await api("POST", "/models/config", body);
+					if (!r?.ok || !r.web) return notify(r?.error ?? "保存失败，请刷新后重试");
+					saved(r.web);
+					setEdits({});
+					notify("联网设置已保存");
+				} finally { setBusy(""); }
+			}
+			const canTest = !dirty && primary && [provider(primary), provider(secondary)]
+				.some(p => p && p.ready !== false && (p.limit == null || p.usedToday < p.limit));
+			async function refresh(test = false) {
+				if (busy || dirty || (test && !canTest)) return;
+				setEdits({});
+				setResult(null);
+				setBusy(test ? "test" : "refresh");
+				try {
+					if (test) {
+						const r = await api("POST", "/web/test", { query: "今天有什么新闻" });
+						const reasons = { disabled: "已禁用", quota: "额度用完", limited: "限流中", unavailable: "未接入",
+							timeout: "超时", failed: "调用失败", empty: "无结果", "links-only": "只有链接" };
+						const skipped = (r?.attempts ?? []).filter(a => a.id !== r.provider)
+							.map(a => (provider(a.id)?.label ?? a.id) + " " + (reasons[a.status] ?? "不可用"));
+						const hit = r?.ok ? (provider(r.provider)?.label ?? r.provider) + " · 搜到 " + r.count + " 条 · " +
+							(r.latencyMs / 1000).toFixed(1) + " 秒" + (r.results?.[0]?.title ? " · " + r.results[0].title : "") : null;
+						setResult([...skipped, hit].filter(Boolean).join(" → ") || r?.error || "搜索失败");
+					}
+					// A failed request can also consume quota.
+					const state = await load();
+					if (!state?.ok) notify(state?.error ?? "用量刷新失败");
+				} finally { setBusy(""); }
+			}
+
+			const pathHint = !primary ? "搜索已关闭，网页读取仍可单独设置。" : secondary ?
+				"首选失败、超时、额度用完或没有有效结果时，用原关键词查询第二项一次。" : "第二优先留空时，只查询第一项。";
+			const fetchHint = {
+				off: primary ? "只看搜索摘要，不打开网页。" : "不打开网页。",
+				http: "直接打开指定网址，读取网页正文。",
+				extract: "先读取网页，再将网址和网页 HTML 发给提取服务。",
+				remote: "仅把网址发给代读服务，发送 url，读取返回的 text。",
+				loader: "由兼容 Open WebUI 的服务打开网页。只发送网址列表，读取返回的 page_content。"
+			};
+			return Group({ title: "联网搜索", className: "fs-model-routes fs-web", aside:
+				h("div", { className: "fs-group-aside" },
+					secondary ? Button({ variant: "ghost", disabled: !!busy, "data-web-action": "swap",
+						onClick: () => order(secondary, primary) }, "交换顺序") : null,
+					Button({ variant: "ghost", "data-web-action": "refresh", disabled: !!busy || dirty,
+						onClick: () => refresh() }, busy === "refresh" ? "刷新中" : "刷新用量")) },
+				slots,
+				h("p", { className: "fs-caption" }, pathHint),
+				primary ? h("details", { "data-web-section": "limits" },
+					h("summary", null, "每日上限与超时"),
+					h("p", { className: "fs-caption" }, "上限留空不限，0 禁用。每次实际调用分别计次。", secondary ? "两项超时合计最多 55 秒。" : ""),
+					...limits) : null,
+				primary ? Row({ title: "测试搜索", hint: dirty ? "保存或撤销修改后可测试。" : !canTest ? "暂无可用服务，请检查接入和剩余额度。"
+					: "按已保存的顺序搜索「今天有什么新闻」，计入今日用量，服务商可能收费。",
+					meta: result ? h("span", { role: "status", "data-web-field": "result" }, result) : null },
+					Button({ "data-web-action": "test", disabled: !!busy || !canTest, onClick: () => refresh(true) },
+						busy === "test" ? "搜索中" : "测一次")) : null,
+				h("div", { "data-web-section": "fetch" },
+					Row({ title: h("span", { className: "fs-group-note-title" }, "网页读取（Fetch）", Tag("仅主人对话", "outline")), hint: fetchHint[mode] },
+						Select({ value: mode, "aria-label": "网页读取方式", disabled: !!busy,
+							onChange: e => selectFetch(e.target.value) },
+							h("option", { value: "off" }, "关闭"), h("option", { value: "http" }, "直接读取"),
+							h("option", { value: "extract" }, "正文提取"), h("option", { value: "loader" }, "Open WebUI 代读"),
+							h("option", { value: "remote" }, "服务代读"))),
+					service && !fetch.extractAvailable ? h("p", { className: "fs-warn" }, "正文服务插件未启用。可以先保存设置，启用后才能调用。") :
+						mode !== "off" && !fetch.available ? h("p", { className: "fs-warn" }, "当前网关暂不支持网页读取。") : null,
+					service ? Row({ title: mode === "extract" ? "网页正文提取地址" : "网页代读服务地址", stack: true,
+						hint: "本机或局域网可用 HTTP(S)，云端请用 HTTPS。仅填写可信地址，不带账号、参数或片段。" +
+							(w.fetch.fromEnv ? "当前地址来自环境变量，保存后以面板为准。" : "") },
+						Input({ value: fetch.url, "data-web-field": "url", "aria-label": mode === "extract" ? "网页正文提取地址" : "网页代读服务地址",
+							placeholder: example[mode], disabled: !!busy, "aria-invalid": invalidURL,
+							onChange: e => edit({ fetch: { mode, url: e.target.value } }) }),
+						fetchKey,
+						mode !== "remote" && url === example[mode] ? Muted("本机 8039 可沿用密钥文件，手填密钥优先。") : null) : null,
+					changedTarget && w.fetch.hasApiKey ? h("p", { className: "fs-warn" }, "已更换读取方式或地址，保存时将清除原密钥。") : null),
+				h("details", { "data-web-section": "sessions" },
+					h("summary", null, "聊天会话能用哪些工具"),
+					Row({ title: "聊天工具权限", stack: true,
+						hint: "主人可用 Web 主会话、QQ 私聊、已验证桌宠和本轮通过声纹验证的房间语音。全放开会扩大其他聊天的权限。B 站主人私信始终禁用工具，所有聊天禁用 run_code。" },
+						Seg({ label: "聊天会话能用哪些工具", value: form.sessionAllow, onChange: sessionAllow => edit({ sessionAllow }), options: [
+							{ value: "memory", label: "只记忆+上网" }, { value: "master", label: "仅主人放开" }, { value: "all", label: "全放开" }
+						] }))),
+				h("details", { "data-web-section": "video" },
+					h("summary", null, "视频分镜与本地视频"),
+					Row({ title: "视频分镜服务地址", stack: true, hint: "留空沿用环境变量或默认地址。当前使用 " + (w.effectiveVideoSummarizerURL || "http://127.0.0.1:8016") },
+						Input({ value: form.videoSummarizerURL ?? "", placeholder: "http://127.0.0.1:8016", "aria-label": "视频分镜服务地址",
+							disabled: !!busy, onChange: e => edit({ videoSummarizerURL: e.target.value }) })),
+					Row({ title: "本地视频最大体积", hint: "1–256 MiB，默认 32 MiB。" }, size, Muted("MiB")),
+					Row({ title: "本地视频最长抽帧", hint: "1–1800 秒，默认 120 秒。" }, duration, Muted("秒"))),
+				h("div", { className: "fs-web-save" },
+					error ? h("span", { role: "alert", className: "fs-warn" }, error) : dirty ? State("warning", "有未保存的修改") : null,
+					dirty ? Button({ variant: "ghost", "data-web-action": "undo", disabled: !!busy, onClick: () => setEdits({}) }, "撤销修改") : null,
+					Button({ variant: "primary", "data-web-action": "save", disabled: !!busy || !dirty || !!error, onClick: save }, busy === "save" ? "保存中" : "保存联网设置")));
+		}
+
+		function Web({ data, ui, ...props }) {
+			const w = data.web;
+			if (!w?.fetch || !Array.isArray(w.providers)) return ui.h("div", { className: "fs-notice", role: "alert" }, "请确认网关与面板版本一致，重启网关后刷新联网设置。");
+			return ui.h(WebSearch, { w, ui, ...props });
 		}
 
 		/** 语音：听 QQ 语音 + 发语音 */
@@ -446,7 +624,7 @@ window.__ModuleLoader__.load({
 
 		function ModelsSettings({ api, notify, ui, section = "models" }) {
 			const { h, Empty, Dot } = ui;
-			const [data, load] = useLoad(api, "/models/state");
+			const [data, load, setData] = useLoad(api, "/models/state");
 			if (data === null) return Empty(Dot("ongoing"));
 			if (data.error) return h("div", { className: "fs-notice", role: "alert" }, h("b", null, "模型状态读不到"), h("span", null, data.error));
 			const p = { data, api, notify, load, ui };
@@ -454,7 +632,7 @@ window.__ModuleLoader__.load({
 				section === "models" && data.background ? h(BackgroundModels, p) : null,
 				section === "models" ? h(FeatureModels, p) : null,
 				section === "usage" ? h(Usage, p) : null,
-				section === "web" ? h(Web, p) : null);
+				section === "web" ? h(Web, { ...p, saved: web => setData(current => ({ ...current, web })) }) : null);
 		}
 
 		return { ModelsPane };

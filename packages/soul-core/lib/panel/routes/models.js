@@ -1,11 +1,11 @@
 import { sessionAllowMode } from '../../tool-catalog.js';
 import { FEATURES } from '../../llm.js';
 import { backgroundSettings, saveBackground } from '../../background-settings.js';
-import { WEB_PROVIDERS, webSearchConfig, ownSearchReady } from '../../websearch.js';
+import { WEB_PROVIDERS, webSearchConfig, webPolicyPatch } from '../../websearch.js';
 import { backgroundRoutes } from '../models.js';
 import { getLocalVideoLimits, setLocalVideoLimits, setVideoSummarizerUrl, videoSummarizerBase } from '@zhaoyue-soul/shared/video';
 import { localVideoPolicy } from '@zhaoyue-soul/shared/video-policy';
-import { maskKey, str, isMasked } from './http.js';
+import { maskKey, str } from './http.js';
 
 /** 按功能选的模型：保留路由及可选思考档位，空 = 跟 DSH 默认。 */
 function cleanModels(raw) {
@@ -35,17 +35,20 @@ function cleanPrices(raw) {
 }
 
 export async function handleModelsRoute({ method, path, req, res, send, post, body, guard, deps }) {
-	const { getConfig, saveConfig, llmRouter, webConfig, hasWebTools, webUsedToday, routedWebUsage, hostWebAvailable, hostWebState, runWebSearch } = deps;
+	const { getConfig, saveConfig, llmRouter, webConfig, webCapabilities, runWebSearch } = deps;
 	const webState = () => {
 		const w = webConfig?.() ?? webSearchConfig({});
 		const rawWeb = getConfig().tools?.web ?? {};
 		const localVideo = getLocalVideoLimits();
+		const { providers = WEB_PROVIDERS, available = false, extractAvailable = false } = webCapabilities?.(w) ?? {};
+		const { mode, url, apiKey, fromEnv = false } = w.fetch;
 		return {
-			enabled: w.enabled, perDay: w.perDay, usedToday: webUsedToday?.() ?? 0, available: hasWebTools?.() === true,
-			routedUsage: routedWebUsage?.() ?? null,
-			provider: w.provider, providers: WEB_PROVIDERS, hostAvailable: hostWebAvailable?.() === true, hostState: hostWebState?.() ?? 'unknown',
-			hasApiKey: w.apiKey !== '', apiKeyMasked: maskKey(w.apiKey), baseURL: w.baseURL,
-			extractURL: str(rawWeb.extractURL, 300),
+			primary: w.primary, secondary: w.secondary,
+			providers: providers.map(definition => {
+				const { seconds, limit, apiKey, baseURL } = w.engines[definition.id];
+				return { ...definition, seconds, limit, baseURL, hasApiKey: !!apiKey, apiKeyMasked: maskKey(apiKey) };
+			}),
+			fetch: { mode, url, available, extractAvailable, fromEnv, hasApiKey: !!apiKey, apiKeyMasked: maskKey(apiKey) },
 			videoSummarizerURL: str(rawWeb.videoSummarizerURL, 300),
 			effectiveVideoSummarizerURL: videoSummarizerBase(str(rawWeb.videoSummarizerURL, 300)),
 			localVideoMaxMiB: localVideo.maxMiB,
@@ -105,21 +108,13 @@ export async function handleModelsRoute({ method, path, req, res, send, post, bo
 		if (b.prices !== undefined) patch.modelPrices = cleanPrices(b.prices);
 		if (b.web !== undefined) {
 			const cur = webConfig?.() ?? webSearchConfig({});
-			const n = Number(b.web.perDay);
-			const web = { enabled: b.web.enabled === undefined ? cur.enabled : b.web.enabled === true, perDay: Number.isFinite(n) ? Math.min(500, Math.max(0, Math.floor(n))) : cur.perDay };
-			if (WEB_PROVIDERS.some((p) => p.id === b.web.provider)) web.provider = b.web.provider;
-			const keyFor = web.provider ?? cur.provider;
-			if (typeof b.web.apiKey === 'string' && !isMasked(b.web.apiKey) && keyFor !== 'host') web.apiKeys = { [keyFor]: str(b.web.apiKey, 400) };
-			if (typeof b.web.baseURL === 'string') web.baseURL = str(b.web.baseURL, 300).replace(/\/+$/, '');
-			if (typeof b.web.extractURL === 'string') {
-				const u = str(b.web.extractURL, 300).replace(/\/+$/, '');
-				if (u === '' || /^https?:\/\/[^@\s?#]+$/i.test(u)) web.extractURL = u;
-			}
+			let web;
+			try { web = webPolicyPatch(b.web, cur); }
+			catch (error) { send(200, { ok: false, error: error.message }); return true; }
 			if (typeof b.web.videoSummarizerURL === 'string') {
 				const u = str(b.web.videoSummarizerURL, 300).replace(/\/+$/, '');
 				if (u === '' || /^https?:\/\/[^@\s?#]+$/i.test(u)) {
 					web.videoSummarizerURL = u;
-					setVideoSummarizerUrl(u);
 				}
 			}
 			const lvMiB = b.web.localVideoMaxMiB !== undefined ? Number(b.web.localVideoMaxMiB) : undefined;
@@ -132,31 +127,36 @@ export async function handleModelsRoute({ method, path, req, res, send, post, bo
 		if (b.sessionAllow !== undefined) {
 			const v = String(b.sessionAllow);
 			const tools = patch.tools ?? {};
-			if (v === 'memory' || v === 'master' || v === 'all') tools.sessionAllow = v;
+			if (!['memory', 'master', 'all'].includes(v)) {
+				send(200, { ok: false, error: '请选择有效的会话工具范围' }); return true;
+			}
+			tools.sessionAllow = v;
 			patch.tools = tools;
 		}
 		saveConfig(patch);
 		const web = patch.tools?.web;
+		if (web?.videoSummarizerURL !== undefined) setVideoSummarizerUrl(web.videoSummarizerURL);
 		if (web?.localVideoMaxMiB !== undefined || web?.localVideoMaxSeconds !== undefined)
 			setLocalVideoLimits(localVideoPolicy({}, process.env, getConfig().tools?.web));
 		send(200, { ok: true, web: webState() });
 		return true;
 	}
 
-	// ── 契约 32：上网查 · 测一下（用当前选的搜索服务搜一次，不算今天的次数）──
+	// A manual test follows exactly the same order and spends the same quota as chat.
 	if (path === '/web/test' && post) {
 		if (!guard()) return true;
 		const b = await body();
-		const w = webConfig?.() ?? webSearchConfig({});
-		if (w.provider === 'host') { send(200, { ok: false, error: 'DSH 自带的搜索只能在聊天里用，测不了；想测就换成自己的搜索服务' }); return true; }
-		if (!ownSearchReady(w)) { send(200, { ok: false, error: w.provider === 'searxng' ? '先填 SearXNG 地址（http:// 或 https:// 开头）' : '先填 API Key' }); return true; }
+		if (!webConfig?.().enabled) { send(200, { ok: false, error: '请先选择并保存第一优先' }); return true; }
 		const q = str(b.query, 100) || '今天有什么新闻';
 		const t0 = Date.now();
 		try {
-			const r = await runWebSearch(q, { count: 3 });
-			send(200, { ok: true, query: q, count: r.results.length, latencyMs: Date.now() - t0, answer: r.answer, results: r.results.slice(0, 3) });
-		} catch (error) {
-			send(200, { ok: false, error: String(error instanceof Error ? error.message : error) });
+			const attempts = [];
+			const r = await runWebSearch(q, { count: 3, trace: (id, status) => attempts.push({ id, status }) });
+			if (!r.provider) send(200, { ok: false, attempts, error: r.answer });
+			else send(200, { ok: true, provider: r.provider, attempts, query: q, count: r.results.length, latencyMs: Date.now() - t0,
+				answer: r.answer, results: r.results.slice(0, 3) });
+		} catch {
+			send(200, { ok: false, error: '搜索未完成，请检查服务状态和配置' });
 		}
 		return true;
 	}

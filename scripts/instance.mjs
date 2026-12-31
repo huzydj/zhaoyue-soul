@@ -1,3 +1,4 @@
+import { SEARCH_ROUTE_ID } from '@zhaoyue-soul/shared/web-search';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -196,7 +197,7 @@ export function renderProfile({ env, config, bridge, home, dir, fromBase }) {
 		// Registering a provider alone does not select it. DSH prefers a
 		// built-in search route when both are available and defaults to HTTP.
 		if (id === 'web-search-routing') patch.push({ id: 'web', config: {
-			searchProvider: 'parallel-deepseek-tavily', fetchProvider: 'fish-local-extract'
+			searchProvider: SEARCH_ROUTE_ID, fetchProvider: 'fish-local-extract'
 		} });
 		for (const key of ['dbFile', 'defaultCwd', 'jobsDir']) if (options[key]) options[key] = fromBase(options[key]);
 		if (options.allowedRoots) options.allowedRoots = options.allowedRoots.map(fromBase);

@@ -42,7 +42,7 @@ export function toolScopeHint(channel, writable, hosts = [], { blocked, memoryOn
 
 // Claims are replaced on every inbox admission. Hold only the exact claim for
 // this step and consume one recorded tool/call per dispatch, even in parallel.
-export function createChannelTools(gateway, { audienceFor, recallFor, promptSessionFor, isClaimedAgent }) {
+export function createChannelTools(gateway, { audienceFor, recallFor, promptSessionFor, isClaimedAgent }, search) {
 	const steps = new Map();
 	const tickets = new WeakMap();
 	const dispatched = new WeakMap();
@@ -97,6 +97,7 @@ export function createChannelTools(gateway, { audienceFor, recallFor, promptSess
 		const lookup = hostLookup(agent, definitions);
 		return name => {
 			const extension = gateway.extensions.ownerTool(name);
+			if (name === 'web_fetch') return !morning && !extension && search?.webConfig?.()?.allowFetch === true && !!lookup(name);
 			const declared = memoryOnly ? !extension && MEMORY_TOOLS.has(name) : ownerToolDeclared(channel, name, extension);
 			if (!agent) return declared; // Detached preview only.
 			const definition = definitions?.get(name);

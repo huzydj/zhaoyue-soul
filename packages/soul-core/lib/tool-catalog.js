@@ -14,8 +14,9 @@ export const CHAT_SEARCH_TOOL = 'chat_search';
 export const BROWSE_HISTORY_TOOL = 'browse_history';
 /** 聊天会话里放行的插件工具（记忆 + 跨平台转达）。 */
 export const CHAT_TOOLS = [...QQ_SESSION_TOOLS, RELAY_TOOL];
-/** 宿主的联网工具：设置里打开「让她能上网查」才放行（护栏按天限次数）。 */
-export const WEB_TOOLS = ['web_search', 'web_fetch', 'web_search_more'];
+/** 宿主搜索和主人网页读取分别授权。 */
+export const WEB_TOOLS = ['web_search', 'web_fetch'];
+export const RETIRED_SEARCH_TOOL = 'web_search_more';
 /** 自己填 key 的搜索服务（插件注册的工具） */
 export const OWN_WEB_TOOL = 'fish_search';
 export const LONGTERM_SETTING_TOOL = 'update_longterm_setting';
@@ -31,7 +32,7 @@ const legacyRoles = new Map([
 export const legacyOwnerRole = name => legacyRoles.get(name);
 
 export const MEMORY_TOOLS = new Set([...QQ_SESSION_TOOLS, CHAT_SEARCH_TOOL, BROWSE_HISTORY_TOOL,
-	'web_search', 'web_fetch', OWN_WEB_TOOL, INBOX_DOC_TOOL]);
+	'web_search', OWN_WEB_TOOL, INBOX_DOC_TOOL]);
 export const MASTER_COMPANION_GLOBAL_ALLOW = [
 	...QQ_SESSION_TOOLS, CHAT_SEARCH_TOOL, BROWSE_HISTORY_TOOL, RELAY_TOOL, LONGTERM_SETTING_TOOL, WORK_MEMORY_TOOL
 ];
@@ -92,7 +93,7 @@ export function ownerToolCapabilities({ capabilities, channels, authorizeDevice,
 export const interactiveExtension = tool => tool?.capabilities?.includes('interactive') ?? legacyInteractive(tool?.channels);
 export const extensionAllowed = (channel, tool) => channel === 'morning' ? tool?.allowInMorning === true :
 	interactiveOwnerChannel(channel) && interactiveExtension(tool);
-export const reservedTransport = name => name === 'run_code' ||
+export const reservedTransport = name => name === 'run_code' || name === RETIRED_SEARCH_TOOL ||
 	(name.startsWith('mcp__openterminal__') && !isDesktopTerminalTool(name));
 
 export function ownerToolDeclared(channel, name, extension) {

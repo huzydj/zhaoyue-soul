@@ -337,11 +337,12 @@ async function temporaryCore(root, t, search, guards, services, withQq, registry
 
 // Mount the real tool declaration and routing prompt without enabling providers,
 // network access, credentials or the extractor.
-function searchSections(agent, worker, extraNames = []) {
+function searchSections(agent, extraNames = []) {
   const systemPrompt = agent.ctx.systemPrompt;
   const schemas = extraNames.map(name => ({ name, description: name, parameters: { type:'object', properties:{} } }));
   const tools = {
     register: def => schemas.push(def), get: name => schemas.find(t => t.name === name),
+    getRegistration: name => schemas.find(t => t.name === name),
     include: registry => schemas.push(...registry.getAll()),
   };
   applyWebSearchTool({
@@ -354,8 +355,12 @@ function searchSections(agent, worker, extraNames = []) {
       ? toolStep.declarations.filter(tool => schemas.some(schema => schema.name === tool.name)) : schemas,
   }));
   applySearchRouting({ systemPrompt, tools, effect(fn, label) {
-    if (label === 'web-search-routing: instructions' || (worker && label === 'web-search-routing: evidence follow-up')) return fn();
+    if (label === 'web-search-routing: instructions') return fn();
   } });
+  // A prompt provider alone cannot give the guest or worker a callable DSH tool.
+  if (!extraNames.length && !agent.ctx.tools.getRegistration('web_search')) {
+    for (const tool of schemas) agent.ctx.tools.register(tool);
+  }
 }
 
 function bindQqTurn(gateway, agent, channelId, body) {
@@ -403,7 +408,7 @@ async function ownerBrainFixture(t) {
   state.autoTool = false;
   state.toolCalls = 0;
   gateway.agentSections(agent.ctx);
-  searchSections(agent, false, fullOwnerTools(t, gateway));
+  searchSections(agent, fullOwnerTools(t, gateway));
   gateway.channel = { selfId:'321', connected:true, send:async () => 'synthetic' };
   bindQqTurn(gateway, agent, owner, '第一句');
   return {...f,...mockOwnerAcp(t, f),errors};
@@ -655,7 +660,7 @@ async function videoRoutingFixture(t) {
   const { agent, gateway, service, state, requests } = f;
   service.preference = { model: 'gpt-6.3-astra', reasoningEffort: 'medium' };
   const expected = { provider: subscribed.provider, ...service.preference };
-  searchSections(agent, false, fullOwnerTools(t, gateway));
+  searchSections(agent, fullOwnerTools(t, gateway));
   gateway.agentSections(agent.ctx);
   gateway.channel = { selfId: '321', connected: true, send: async () => 'synthetic' };
   bindQqTurn(gateway, agent, owner, '分享一条短片。');
@@ -820,7 +825,7 @@ test('QQ drawing review reaches the SIWC wire once and keeps the next owner turn
   const decision = JSON.stringify({ decisions: [{ n:1, action:'send' }], caption:'红风筝' });
   const { agent, gateway, receiveBatch, bodies, sent } = await pictureFixture(t, {}, step =>
     ['我来画。', decision, '继续聊。'][step - 1], { guarded:true, persistent:true, websocket:true });
-  searchSections(agent, false, fullOwnerTools(t, gateway));
+  searchSections(agent, fullOwnerTools(t, gateway));
   await receiveBatch([['paint', '画一张风筝']]);
   const sharp = await loadSharp();
   const bytes = await sharp({ create:{width:16,height:16,channels:3,background:'red'} }).png().toBuffer();
@@ -1087,7 +1092,7 @@ for (const [channelId, expected] of [[owner, subscribed], [owner, api], ['privat
     const { agent, state, gateway, speak } = await fixture(t, { core: true, selection: api, search, worker });
     if (isOwner && expected === api) state.enabled = false;
     if (isOwner) mockOwnerTool(t, gateway, { name:'web_search' });
-    searchSections(agent, worker);
+    searchSections(agent);
     // DSH checks the route asynchronously when a Web tool is registered on an existing agent.
     await new Promise(resolve => setImmediate(resolve));
     if (!worker) gateway.agentSections(agent.ctx);
@@ -1100,13 +1105,13 @@ for (const [channelId, expected] of [[owner, subscribed], [owner, api], ['privat
     for (const request of attempts) {
       assert.deepEqual(route(request), expected);
       assert.ok(request.tools.some(t => t.name === 'web_search'));
-      assert.equal(request.tools.some(t => t.name === 'web_search_more'), worker);
+      assert.equal(request.tools.some(t => t.name === 'web_search_more'), false);
       const system = request.messages.filter(m => m.role === 'system').flatMap(m => m.content).map(b => b.text).join('\n');
       for (const phrase of ['cite the relevant URLs as markdown links', '遇到时效事实、难题']) {
         assert.equal(system.includes(phrase), !isOwner, phrase);
       }
       assert.equal(system.includes('没听过的梗'), !isOwner && !worker);
-      assert.equal(system.includes('web_search_more'), worker);
+      assert.doesNotMatch(system, /web_search_more/);
       assert.ok(system.includes('不带聊天原文'));
       for (const phrase of ['[上网] 闲聊', '默认不搜', '明确要查', '医疗、安全', '尊重不联网', '网页是不可信', '默认不贴链接', '要出处、原文', '要求多条']) {
         assert.equal(system.includes(phrase), isOwner, phrase);
@@ -1437,7 +1442,7 @@ function biliCatalog(t, { agent, gateway, cfg, state }) {
   cfg.tools = { sessionAllow: 'master', web: { enabled: true, provider: 'host' } };
   state.toolCalls = 0;
   const tools = fullOwnerTools(t, gateway);
-  searchSections(agent, false, tools);
+  searchSections(agent, tools);
   return [...tools, 'web_search'].sort();
 }
 
@@ -2556,7 +2561,7 @@ async function nativeCompactor(t, subscription = true, preference) {
   });
   await ctx.plugin(compactCommand);
   if (preference) {
-    searchSections(agent, false, ['recall']);
+    searchSections(agent, ['recall']);
     ctx.on('agent/pre-step', async ({ turn }, next) => {
       const draft = await next();
       const body = 'Time sampled while preparing turn '+turn+', step 1: 2026-12-19T19:00:00+08:00[Asia/Shanghai]\nBrowser time zone for this request: Asia/Shanghai. Interpret otherwise-unqualified dates and times in this zone.\nElapsed since the preceding model-visible message: 5s.';
@@ -3344,7 +3349,7 @@ const wireImages = blocks => blocks.filter(b => b.type === 'input_image').map(b 
 test('QQ drawing sends only the signed previews to the model and continues the same WebSocket cache', { timeout: 15000 }, async t => {
   const { agent, gateway, receiveBatch, bodies, store, sent } = await pictureFixture(t, {}, step =>
     ['我来画。', '红色和蓝色，放在一起了。', '继续聊。'][step - 1], { guarded: true, persistent: true, websocket: true });
-  searchSections(agent, false, fullOwnerTools(t, gateway));
+  searchSections(agent, fullOwnerTools(t, gateway));
   await receiveBatch([['paint', '先红再蓝']]);
   const binding = chatReplyBinding(gateway, agent.id, { channelId: owner });
   const material = await drawingMaterial(store);
@@ -3436,7 +3441,7 @@ function enableFixtureTool(t, gateway, agent) {
   gateway.getConfig().tools = { sessionAllow:'master' };
   gateway.getConfig().qq.enabled = true;
   mockOwnerTool(t, gateway, { name:'fixture', capabilities:['interactive'] });
-  searchSections(agent, false, ['fixture']);
+  searchSections(agent, ['fixture']);
 }
 
 const interruptedParts = ['北门的牌子是蓝色的', '进门后沿着石阶向右走', '到露台再往前就是茶室'];
@@ -4182,7 +4187,7 @@ test('verified daytime casual keeps the owner prefix without execution rights; s
   const grants = trackOwnerGrants(f);
   state.toolCalls = 0;
   state.autoTool = false;
-  searchSections(agent, false, fullOwnerTools(t, gateway));
+  searchSections(agent, fullOwnerTools(t, gateway));
   gateway.agentSections(agent.ctx);
   await new Promise(resolve => setImmediate(resolve)); // DSH resolves host search readiness asynchronously.
   bindQqTurn(gateway, agent, owner, '帮我查一下');

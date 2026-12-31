@@ -723,3 +723,47 @@ summary.fs-step-head>svg{flex:none;color:var(--fg-tertiary);transform:rotate(-90
   .fs-draw :is(input,textarea.fs-input,select.fs-input){font-size:16px}
   .fs-draw :is(.fs-btn,.fs-native-btn,.fs-select-trigger,.fs-seg-btn){min-height:40px}
 }
+
+/* 联网搜索。按设置区的可用宽度切换列数，保证嵌在窄侧栏时也能编辑。 */
+.fs-web{overflow-wrap:anywhere}
+.fs-web .fs-group-aside{flex-wrap:wrap;gap:4px}
+.fs-web-slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,212px),1fr));gap:14px 20px;padding-top:10px}
+.fs-web-slot,.fs-web-secret,.fs-web-slot label{display:flex;flex-direction:column;min-width:0;gap:6px}
+.fs-web-secret{width:100%}
+.fs-web-line{display:flex;align-items:center;justify-content:space-between;min-height:20px;gap:2px 8px;flex-wrap:wrap}
+.fs-web-line b,.fs-web-slot>b{font-weight:600}
+.fs-web .fs-state[data-state=done]{color:var(--fs-ok)}
+.fs-web .fs-state[data-state=warning]{color:var(--fs-amber)}
+.fs-web-slot :is(.fs-affix,.fs-select-anchor,.fs-native-input-wrap,.fs-input),.fs-web-secret>.fs-affix{width:100%;flex:0 1 auto}
+.fs-web-slot .fs-web-secret{margin-top:2px}
+.fs-web .fs-caption{padding:8px 0}
+.fs-web>.fs-caption,.fs-web details{border-bottom:1px solid var(--fs-line)}
+.fs-web summary{padding:10px 0;cursor:pointer;font-weight:500}
+.fs-web details[open]>summary{padding-bottom:2px}
+.fs-web details .fs-row:last-child{border-bottom:0}
+.fs-web .fs-web-field{display:inline-flex;align-items:center;gap:6px}
+.fs-web .fs-web-field+.fs-web-field{margin-inline-start:8px}
+.fs-web .num{width:62px;flex:none}
+.fs .fs-web .fs-row:has([data-web-action=test]){flex-wrap:nowrap}
+.fs-web [data-web-section=fetch]>.fs-warn{padding-block:6px}
+.fs-web :is(input,select,.fs-select-trigger,summary){scroll-margin-bottom:90px}
+.fs-web-save{position:sticky;bottom:0;z-index:2;background:var(--bg-surface);display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;padding:10px 0}
+.fs-web-save>span{margin-right:auto}
+.fs:has(.fs-web-save)>.fs-toast{bottom:88px}
+@container (max-width:540px){
+  .fs-web .fs-ctl:has(.fs-web-field){flex-basis:100%;justify-content:space-between}
+  .fs-web .fs-web-field+.fs-web-field{margin-inline-start:0}
+  .fs-web .fs-ctl:has(.fs-select-anchor){flex-basis:100%}
+  .fs-web .fs-ctl .fs-select-anchor{flex:1}
+  .fs-web-save>span{flex-basis:100%}
+}
+@container (max-width:360px){
+  .fs-web .num{width:58px}
+  .fs-web .fs-web-field{gap:4px}
+  .fs-web .fs-seg-btn{text-wrap:balance}
+}
+@media (pointer:coarse){
+  .fs .fs-web :is(input,select.fs-input){font-size:16px}
+  .fs-web :is(.fs-btn,.fs-native-btn,.fs-select-trigger,.fs-seg-btn,.fs-native-input-wrap>.fs-native-input,.fs-input){min-height:40px}
+  .fs-web .fs-affix>.fs-icon-btn{width:34px;height:36px}
+}

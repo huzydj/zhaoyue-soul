@@ -1336,7 +1336,7 @@ window.__ModuleLoader__.load({
 			],
 			conversation: [
 				["conversation", "对话与压缩", [conversationSections.tone[1], conversationSections.history[1], conversationSections.summary[1]].join(" ")],
-				["web", "联网搜索", "联网搜索 上网查 聊天会话能用哪些工具 搜索服务 网页读取 Parallel Tavily SearXNG"]
+				["web", "联网搜索", "联网搜索 联网查询 上网查 搜索服务 第一优先 第二优先 主备 自动回退 交换顺序 限流 每日上限 今日用量 超时 测试搜索 直连 MCP Parallel Tavily 博查 Brave SearXNG 网页读取 Fetch 直接读取 正文提取 服务代读 Bearer Key 聊天会话能用哪些工具 视频分镜 本地视频"]
 			],
 			backups: [
 				["recovery", "整机加密备份", "备份与版本 整机备份 加密日包 恢复仓库 git github 百度网盘 OpenWrt 路由器 定时器 月冷备 校验 回执"],
@@ -1350,7 +1350,7 @@ window.__ModuleLoader__.load({
 				tone: conversationSections.tone,
 				history: conversationSections.history,
 				summary: conversationSections.summary,
-				web: ["联网搜索", "联网搜索 上网查 聊天会话能用哪些工具 搜索服务 网页读取 Parallel Tavily SearXNG"]
+				web: ["联网搜索", PAGE_VIEWS.conversation[1][2]]
 			},
 			retrieval: {
 				digest: ["聊完自动记", "聊天原文 聊完自动记 自动整理设置 聊天整理 空多久整理 攒多少句整理 累计句数 空闲分钟 整理间隔"],

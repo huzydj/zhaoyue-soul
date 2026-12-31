@@ -56,15 +56,14 @@ export function registerRoutes(ctx, { channels = {}, memory = {}, search = {}, .
 	const { bili, biliClient, browser, biliSocial, voice, stickers, slang } = channels;
 	const { getDouyin = () => channels, syncDouyin } = channels;
 	const { life, journal, digester, diary, weekly, storage, chatArchive, mediaIngestor, backup, historyImporter } = memory;
-	const { webConfig, hasWebTools, webUsedToday, routedWebUsage, hostWebAvailable, hostWebState, runWebSearch } = search;
+	const { webConfig, webCapabilities, runWebSearch } = search;
 	// Give the panel just its operations. Service lifetimes and internal turn
 	// state belong to the application, outside the individual route handlers.
 	const deps = {
 		...core, saveConfig, get channel() { return channels.channel; }, syncQq: channels.syncQq,
 		bili, biliClient, browser, biliSocial, getDouyin, syncDouyin,
 		voice, stickers, slang, life, journal, digester, diary, weekly, storage,
-		chatArchive, mediaIngestor, backup, historyImporter, webConfig, hasWebTools, webUsedToday,
-		routedWebUsage, hostWebAvailable, hostWebState, runWebSearch
+		chatArchive, mediaIngestor, backup, historyImporter, webConfig, webCapabilities, runWebSearch
 	};
 	const readHost = createHostReader({ ...deps.hostPanel, morningScheduleId: () => gateway.morningTaskId() });
 	const logger = log ?? (() => {});

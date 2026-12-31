@@ -5,12 +5,15 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { SEARCH_ROUTE_ID } from '@zhaoyue-soul/shared/web-search';
+import { createSearch } from '../lib/search-runtime.js';
 import { importDshPackage, wrapHostDefineTool } from '../lib/hostdeps.mjs';
 import { mountTerminal } from './terminal-fixture.mjs';
 import { scheduleId, scheduledMessage } from './owner-delivery-fixture.mjs';
 import { compactOwnerTools } from '../lib/tools-prompt.js';
-import { hostDefinition, ownerHostTool } from '../lib/owner-host-tools.js';
+import { hostDefinition, ownerHostTool, readyHostTool } from '../lib/owner-host-tools.js';
 import { Bridge } from '../../../modules/desktop-companion/bridge.mjs';
 import { insertChatSession } from '../lib/storage/sessions.js';
 import { openDatabase } from '../lib/db.js';
@@ -70,7 +73,8 @@ async function mountTools(t, agent, routes) {
 	const fileTools = () => preset.ctx.plugin(fs, { write: false, edit: false });
 	const files = fileTools();
 	await files;
-	await preset.ctx.plugin(web, { fetch: false });
+	const webPlugin = preset.ctx.plugin(web, { fetch: false });
+	await webPlugin;
 	await preset.ctx.plugin(schedule, {});
 	await preset.ctx.plugin(subagent, { provider: provider.name, modelSelection: true, modelDiscovery: !!routes });
 	await root.serial('agent/created', { agent });
@@ -81,7 +85,7 @@ async function mountTools(t, agent, routes) {
 	const addons = new Map();
 	for (const name of ['save_quirk', screen, 'room_sensors', 'codex_task', 'draw_local'])
 		addons.set(name, root.tools.register(mockTool(name)));
-	return { root, preset, files, fileTools, terminal, addons, key };
+	return { root, preset, files, fileTools, terminal, addons, key, webPlugin };
 }
 
 async function fixture(t, anchor = OWNER_WEB_CHANNEL_ID, routes) {
@@ -134,15 +138,16 @@ async function fixture(t, anchor = OWNER_WEB_CHANNEL_ID, routes) {
 	const turns = createTurnContext({ gateway, db, clock, getConfig, journal: { recent: () => [], add() {} },
 		life: { noteInteraction() {}, surfacePendingFor: () => [] } });
 	let searches = 0;
-	const search = { webConfig: () => config.tools.web, hostSearchRouted: () => false,
+	const search = { ...createSearch({ ctx: host.root, db, getConfig, gateway }),
 		reserveWebUse: () => { searches++; return true; }, noteWebUse() {}, markHostWebSeen() {} };
 	const access = createToolPolicy({ gateway, getConfig, turns, search });
 	access.install(ctx);
 	installTurnEvents(ctx, { gateway, turns, channelTools: access.channelTools, routineTurns: { claim() {}, event() {} }, log: assert.fail });
 	registerCoreTools({ ctx, gateway, db, clock, getConfig, access, turns, defineTool: wrapHostDefineTool(defineTool),
+		webConfig: search.webConfig, runWebSearch: search.runWebSearch,
 		life: { getOwner: () => ownerSources(config, row.channel === 'hub' ? row : null) },
 		embeddingCfg: () => ({ enabled: false }), retrievalCfg: () => ({}), memoryLabel: row => row.content });
-	gateway.start({ access, soul: turns.bridgeTurns });
+	gateway.start({ access, soul: { ...turns.bridgeTurns, webConfig: search.webConfig } });
 	const bridge = new Bridge(':memory:', () => row, async () => ({ agent }), turns.bridgeTurns);
 	bridge.getConfig = getConfig;
 	bridge.trustedHosts = () => config.desktopPet.trustedHosts;
@@ -790,7 +795,8 @@ test('批准前后撤销绑定、主机、共享、声纹请求、撤回消息�
 });
 
 test('同一真实 DSH 会话的伪造、访客、群、计划、后台和派生输入没有主人权限', async t => {
-	const f = await fixture(t);
+	const f = await optionalSearch(t);
+	f.web.fetch = { mode: 'http' };
 	for (const [channel, options] of [
 		['dsh', { patch: { principal: { kind: 'guest' } } }], ['dsh', { patch: { rpcId: undefined } }],
 		['qq-private', { patch: { userId: '22222' } }], ['qq-private', { patch: { speakers: [{ userId: '22222' }] } }],
@@ -805,7 +811,7 @@ test('同一真实 DSH 会话的伪造、访客、群、计划、后台和派生
 		assert.equal(f.gateway.ownerToolChannel(f.context()), undefined);
 		await f.request(false);
 		assert.equal(f.gateway.isOwnerTurnAuthorized(f.context()), false);
-		for (const name of ['web_search', 'subagent', 'room_sensors', 'save_quirk']) {
+		for (const name of ['web_search', 'web_fetch', 'web_search_more', 'subagent', 'room_sensors', 'save_quirk']) {
 			const exec = f.call(name);
 			assert.ok(f.guard(exec));
 			assert.equal((await f.dispatch(exec)).isError, true);
@@ -1243,7 +1249,7 @@ test('真实 ToolStep 固定已核对的压缩声明，设置和插件变化从�
 	assert.ok((await f.assemble()).some(t => t.name === 'late_tool'));
 });
 
-test('搜索声明跟随开关、实际可用路线和自配服务，未启用时不向主人声明', async t => {
+test('搜索声明只看当前路由和宿主注册，首选缺少密钥或达到配额不隐藏备用机会', async t => {
 	const f = await fixture(t);
 	await f.begin('dsh');
 	const web = async () => (await f.assemble()).map(t => t.name).filter(n => ['web_search', 'fish_search'].includes(n));
@@ -1256,10 +1262,210 @@ test('搜索声明跟随开关、实际可用路线和自配服务，未启用�
 	assert.deepEqual(await web(), ['web_search']);
 	f.config.tools.web.enabled = false;
 	assert.deepEqual(await web(), []);
-	f.config.tools.web = { enabled: true, provider: 'searxng' };
-	assert.deepEqual(await web(), []);
-	f.config.tools.web.baseURL = 'http://fixture.invalid';
-	assert.deepEqual(await web(), ['fish_search']);
+	f.config.tools.web = { primary: 'brave', secondary: 'tavily' };
+	let hits = 0;
+	f.host.root.tools.register({ ...mockTool('mcp__tavily__tavily_search'), execute({ query }) {
+		assert.equal(query, 'public evidence');
+		hits++;
+		return { structuredContent: { results: [{ url: 'https://example.org/', title: 'offline evidence' }] } };
+	} });
+	await f.request();
+	const args = { query: 'public evidence' };
+	for (const limit of [null, 0]) {
+		f.config.tools.web.engines = { brave: { limit } };
+		assert.deepEqual(await web(), ['fish_search']);
+		const first = f.call('fish_search', args);
+		assert.equal(f.guard(first), undefined);
+		assert.match(await f.dispatch(first, () => f.tools.get(first.name).execute(args, first)), /offline evidence/);
+		f.event('tool/result', { message: { toolCallId: first.callId } });
+	}
+	assert.equal(hits, 2);
+	const custom = f.call('fish_search');
+	assert.equal(f.guard(custom), undefined);
+	f.host.root.web.searchProviderEnv = SEARCH_ROUTE_ID;
+	assert.equal((await f.dispatch(custom)).isError, true);
+	await f.request(false);
+	const routed = f.call('web_search');
+	assert.equal(f.guard(routed), undefined);
+	assert.equal(await f.dispatch(routed, () => 'ok'), 'ok');
+	assert.equal(f.searches(), 0);
+});
+
+async function optionalSearch(t) {
+	const { registerAgentSections } = await import('../lib/agent-sections.js');
+	const f = await fixture(t);
+	const { root, preset, webPlugin } = f.host;
+	const config = f.config.tools.web;
+	assert.equal(readyHostTool('web_fetch', f.agent), false);
+	await webPlugin.dispose();
+	const hits = [];
+	Object.assign(root.web, {
+		fetchReady: () => true,
+		fetch: ({ url }) => {
+			hits.push('fetch');
+			return { url, statusCode: 200, body: { kind: 'text', content: 'offline page' }, truncated: false };
+		}
+	});
+	const pages = preset.ctx.plugin(web, { fetch: true });
+	await pages;
+	async function mount(agent, owner) {
+		await agent.ctx.inject(['systemPrompt', 'tools'], ctx => { agent.ctx = ctx; });
+		await root.serial('agent/created', { agent });
+		f.gateway.agentSetup.mountSections(agent.ctx, (keep, hiddenToolSections) => {
+			registerAgentSections(agent.ctx, {
+				keep, hiddenToolSections, personaText: 'Fixture', buildContextBlock: () => '', log: assert.fail,
+				ownerQqInput: () => owner ? 'query' : undefined, companionSearchChannel: () => 'qq-private'
+			});
+		});
+	}
+	await mount(f.agent, true);
+	assert.equal(readyHostTool('web_fetch', f.agent), true);
+	const guest = { id: 'guest', options: {}, session: { id: 'guest', header: {} }, model: f.agent.model };
+	guest.ctx = createScope(root, guest, { parent: f.host.key }).ctx;
+	f.gateway.bound.set(guest.id, { id: 83, session_id: guest.id, channel_id: 'private:54321', status: 'active' });
+	await f.gateway.agentSetup.mountTools(guest.ctx, 'private:54321', guest);
+	await mount(guest, false);
+	const read = async (agent = f.agent) => {
+		const toolStep = ToolStep.capture(root.tools, agent);
+		const result = await root.systemPrompt.assemble({ agent, scope: agent, toolStep });
+		const instructions = result.sections.map(section => section.text).join('\n');
+		const names = result.tools.map(tool => tool.name);
+		if (!names.includes('web_search')) assert.doesNotMatch(instructions, /\bweb_search\b/);
+		assert.equal(instructions.includes('web_fetch'), names.includes('web_fetch'));
+		assert.doesNotMatch(instructions, /web_search_more/);
+		return names.filter(name => name.startsWith('web_') || name === 'fish_search');
+	};
+	return { ...f, root, pages, hits, read, guest, web: config };
+}
+
+test('网页读取独立于搜索路由，五端同一声明，四端实际读页，B 站禁止调用', async t => {
+	const f = await optionalSearch(t);
+	await f.begin('dsh');
+	assert.deepEqual(await f.read(), ['web_search']);
+	f.web.fetch = { mode: 'http' };
+	for (const [primary, names] of [
+		['', ['web_fetch']], ['host', ['web_fetch', 'web_search']], ['brave', ['fish_search', 'web_fetch']]
+	]) {
+		f.web.primary = primary;
+		let prefix;
+		for (const channel of ['dsh', 'qq-private', 'room', 'desktop-pet', 'bili-private']) {
+			await f.begin(channel);
+			assert.deepEqual(await f.read(), names);
+			const schemas = await f.assemble();
+			prefix ??= schemas;
+			assert.deepEqual(schemas, prefix);
+			await f.request();
+			const args = { url: 'https://example.org/' };
+			const exec = f.call('web_fetch', args);
+			if (channel === 'bili-private') {
+				assert.ok(f.guard(exec));
+				assert.equal((await f.dispatch(exec)).isError, true);
+				continue;
+			}
+			assert.equal(f.guard(exec), undefined);
+			const result = await f.dispatch(exec, () => f.root.tools.get(exec.name, f.agent).execute(args, exec));
+			assert.match(JSON.stringify(result), /offline page/);
+			f.event('tool/result', { message: { toolCallId: exec.callId } });
+		}
+	}
+	assert.deepEqual(f.hits, Array(12).fill('fetch'));
+	assert.equal(f.searches(), 0);
+});
+
+test('读取网页只认主人当前可用的宿主实现，开关、替换和卸载在执行前复核', async t => {
+	const f = await optionalSearch(t);
+	const { agent, root, read, web, gateway, guest } = f;
+	web.fetch = { mode: 'http' };
+	f.config.tools.sessionAllow = 'memory';
+	await f.begin('dsh');
+	const all = ['web_fetch', 'web_search'];
+	assert.deepEqual(await read(), all);
+	root.web.fetchReady = () => false;
+	await root.serial('agent/created', { agent });
+	assert.equal(readyHostTool('web_fetch', agent), false);
+	assert.deepEqual(await read(), ['web_search']);
+	// A plugin can include a per-agent tool at the same level as an offline host tool.
+	const substitute = mockTool('web_fetch');
+	const unmount = f.host.preset.ctx.get('tools').include({
+		get: (name, scope) => scope === agent && name === substitute.name ? substitute : undefined,
+		getAll: scope => scope === agent ? [substitute] : []
+	});
+	assert.equal(root.tools.getRegistration(substitute.name, agent), substitute);
+	assert.equal(readyHostTool(substitute.name, agent), false);
+	assert.deepEqual(await read(), ['web_search']);
+	await unmount();
+	root.web.fetchReady = () => true;
+	await root.serial('agent/created', { agent });
+	await f.request();
+	const pending = f.call('web_fetch');
+	assert.equal(f.guard(pending), undefined);
+	web.fetch.mode = 'off';
+	assert.equal((await f.dispatch(pending)).isError, true);
+	assert.deepEqual(await read(), ['web_search']);
+	web.fetch = { mode: 'extract', url: 'http://localhost:3000/extract' };
+	root.web.selectFetchProvider = () => ({ id: 'http' });
+	assert.deepEqual(await read(), ['web_search']);
+	root.web.selectFetchProvider = () => ({ id: 'fish-local-extract' });
+	assert.deepEqual(await read(), all);
+	web.fetch.mode = 'http';
+	const shadow = mockTool('web_fetch');
+	const off = agent.ctx.tools.register(shadow);
+	const unregister = gateway.registerOwnerTool({ name: shadow.name, definition: shadow, capabilities: ['interactive'] });
+	assert.deepEqual(await read(), ['web_search']);
+	assert.ok(f.guard(f.call(shadow.name)));
+	unregister();
+	assert.deepEqual(await read(), ['web_search']);
+	await off();
+	assert.deepEqual(await read(), all);
+	root.web.searchReady = () => false;
+	await root.serial('agent/created', { agent });
+	assert.deepEqual(await read(), ['web_fetch']);
+	root.web.searchReady = () => true;
+	await root.serial('agent/created', { agent });
+	assert.deepEqual(await read(guest), ['web_search']);
+	assert.ok(f.guard({ name: 'web_fetch', agent: guest, signal: new AbortController().signal }));
+	await f.request(false);
+	const exec = f.call('web_fetch');
+	assert.equal(f.guard(exec), undefined);
+	await f.pages.dispose();
+	root.tools.register(mockTool('web_fetch'));
+	assert.equal((await f.dispatch(exec)).isError, true);
+	assert.deepEqual(await read(), []);
+	assert.deepEqual(f.hits, []);
+});
+
+test('停用的补查工具即使被旧插件重新挂载也不可声明或执行', async t => {
+	const f = await optionalSearch(t);
+	const name = 'web_search_more';
+	f.root.tools.register(mockTool(name));
+	assert.throws(() => f.gateway.registerOwnerTool({ name }), /valid tool name/);
+	f.config.tools.companionSlim = f.config.tools.masterDenyTools = false;
+	f.config.tools.sessionAllow = 'all';
+	f.web.fetch = { mode: 'http' };
+	await f.begin('dsh');
+	assert.deepEqual(await f.read(), ['web_fetch', 'web_search']);
+	await f.request();
+	const exec = f.call(name);
+	assert.ok(f.guard(exec));
+	assert.equal((await f.dispatch(exec)).isError, true);
+	assert.deepEqual(await f.read(f.guest), ['web_search']);
+	assert.ok(f.guard({ name, agent: f.guest, signal: new AbortController().signal }));
+});
+
+test('声纹请求失效或 QQ 轮次取消后不发送网页读取', async t => {
+	const f = await optionalSearch(t);
+	f.web.fetch = { mode: 'http' };
+	f.web.primary = '';
+	for (const channel of ['room', 'qq-private']) {
+		const message = await f.begin(channel);
+		await f.request();
+		const pending = f.call('web_fetch');
+		assert.equal(f.guard(pending), undefined);
+		if (channel === 'room') f.bridge.state(message.id, 'failed');
+		else f.abort();
+		assert.equal((await f.dispatch(pending)).isError, true);
+	}
+	assert.deepEqual(f.hits, []);
 });
 
 test('Open Terminal 新增未授权方法时仍能用已授权方法，不能借命名空间添加调用', async t => {
@@ -1277,7 +1483,7 @@ test('Open Terminal 新增未授权方法时仍能用已授权方法，不能借
 	assert.ok(f.guard(f.call(unknown)));
 });
 
-test('Web 已创建后改绑陪伴预设，首步即有原生搜索，补查与配额不改前缀', async t => {
+test('Web 改绑陪伴预设，首步原生搜索即走统一链，回退与配额不改前缀', async t => {
 	const { bindScopeParent, scopeTarget } = await importDshPackage('dsh-scope');
 	const { WebRuntime } = await importDshPackage('dsh-web');
 	const { createAgentSetup } = await import('../lib/agent-setup.js');
@@ -1288,22 +1494,27 @@ test('Web 已创建后改绑陪伴预设，首步即有原生搜索，补查与�
 	await root.plugin(SystemPrompt, {});
 	await root.plugin(ToolRuntime, {});
 	await root.plugin(native, {});
-	await root.plugin(WebRuntime, { searchProvider: 'parallel-deepseek-tavily' });
+	await root.plugin(WebRuntime, { searchProvider: SEARCH_ROUTE_ID });
 	const owner = { id: 'web-owner', model: { current: () => ({ provider: 'primary' }) },
 		session: { requestContext: () => ({ provider: 'primary' }) } };
 	const old = {}, key = {};
 	const binding = bindScopeParent(owner, old);
 	owner.ctx = createScope(root, owner).ctx;
 	const preset = createScope(root, key);
-	let current = 'standard', agents = [], quota = 1, none = false;
+	let current = 'standard', agents = [], none = false;
 	root.provide('agents', { list: () => agents, get: id => agents.find(agent => agent.id === id) });
 	root.provide('agentPresets', {
 		composedPreset: () => current,
 		recompose(ctx, id) { assert.equal(ctx, owner.ctx); binding.rebind(key); current = id; }
 	});
-	root.provide('fishSoulGateway', { isOurSession: id => id === owner.id, soul: {
-		reserveWebFallback(provider) { assert.equal(provider, 'tavily'); return quota-- > 0; }
-	} });
+	const db = new DatabaseSync(':memory:');
+	t.after(() => db.close());
+	db.exec('CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+	const config = { tools: { web: { primary: 'parallel', secondary: 'tavily', engines: { tavily: { limit: 1 } } } } };
+	const getConfig = () => config;
+	const gateway = { isOurSession: id => id === owner.id };
+	gateway.soul = createSearch({ ctx: root, db, getConfig, gateway });
+	root.provide('fishSoulGateway', gateway);
 	const hits = [];
 	for (const [provider, name] of [['parallel', 'mcp__parallel__web_search'], ['tavily', 'mcp__tavily__tavily_search']]) {
 		root.tools.register({ ...mockTool(name), async execute(args) {
@@ -1318,7 +1529,7 @@ test('Web 已创建后改绑陪伴预设，首步即有原生搜索，补查与�
 	await root.serial(scopeTarget(owner, owner), 'agent/created', { agent: owner });
 	assert.equal(root.tools.get('web_search', owner), undefined);
 	const setup = createAgentSetup({
-		ctx: root, getConfig: () => ({ tools: { web: { enabled: true, provider: 'host' } } }),
+		ctx: root, getConfig, webConfig: gateway.soul.webConfig,
 		isMasterChannel: () => true, isSlimOwner: () => true, sessionOpenFor: () => true,
 		attachSections() {}, log: assert.fail
 	});
@@ -1344,9 +1555,10 @@ test('Web 已创建后改绑陪伴预设，首步即有原生搜索，补查与�
 	assert.equal(root.tools.get('web_search_more', owner), undefined);
 	const worker = { id: 'worker', model: owner.model, session: owner.session };
 	worker.ctx = createScope(root, worker).ctx;
-	assert.match(await execute(worker, tools(worker), 'web_search_more', { query: 'extra', after: 'parallel' }), /tavily-fixture/);
-	assert.deepEqual(hits, [['parallel', 'first'], ['parallel', 'second'], ['tavily', 'second'],
-		['parallel', 'third'], ['tavily', 'extra']]);
+	assert.equal(root.tools.getRegistration('web_search_more', worker), undefined);
+	assert.deepEqual(hits, [['parallel', 'first'], ['parallel', 'second'], ['tavily', 'second'], ['parallel', 'third']]);
+	config.tools.web.primary = '';
+	assert.deepEqual(tools(owner).declarations, []);
 });
 
 test('非精简预设按 0.4 实际宿主声明识别子代理控制与 Cordis 工具，保持默认拒绝项', async t => {

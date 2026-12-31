@@ -43,7 +43,7 @@ mkdir "$HOME/.config/zhaoyue" &&
 本项目的启动器把所选数据目录设为绝对路径 `DSH_HOME`。直接从 DSH 加载插件时也建议显式指定这个变量。省略时，核心、词包、绘图、视频队列和 CLI 任务使用宿主默认目录 `~/.dsh`。独立运行多个实例时，请给每个实例指定不同的目录。
 
 - NapCat 的 `config/` 与 `qq/` 放在同一个目录下，默认是 `$DSH_HOME/napcat`，也可在私有环境中指定绝对路径 `ZHAOYUE_NAPCAT_DIR`。运行 [Compose 样例](../templates/deploy/README.md) 前要给 Compose 显式设置同一变量。独立加载插件且没有这两个变量时，仍兼容旧的 `/opt/docker/napcat/data/qq`。
-- 网页提取插件从 `$DSH_HOME/web-fetch.key` 读取本实例的普通文件，建议权限 0600。缺少 `DSH_HOME` 或密钥时使用宿主的网页读取。地址默认是 `http://127.0.0.1:8039/extract`，可通过面板 `tools.web.extractURL` 或 `ZHAOYUE_WEB_EXTRACT_URL` 覆盖，允许本机回环与内网私网地址（拒绝公网地址和跳转）；请求时会向该服务发送目标 URL、页面 HTML 与本地鉴权令牌。
+- [网页读取](#网页读取)的本机正文提取服务可沿用 `$DSH_HOME/web-fetch.key` 普通文件，建议权限 0600。云端服务的密钥在面板单独填写。
 
 若已持有旧格式的角色和配置，先把角色、词包和要复用的设置分区复制到私有实例目录。下面的路径均指向实例自己的文件，安装与运行无需相邻的上游仓库。程序只读列出的分区，不回写来源。允许的分区是 `voice`、`embedding`、`behavior`、`conversation`、`retrieval`、`slang`、`growth`。只列来源里确实存在的键。`settingsSource` 在启动时读取，保留此字段时须保留对应的文件。文件可能含凭据，建议权限设为 0600。上游之后新增的角色、词包、设置、会话与记忆需要单独核对。
 
@@ -231,9 +231,57 @@ npm run room:display
 
 `npm run doctor` 对已启用的语音和显示分别调用 `room.python`（可用 `ZHAOYUE_PYTHON` 覆盖）。检查内容包括实际加载唤醒与 VAD 模型、核对已有声纹模板维度、检查显示模型引用的资源是否齐备。离线通过后，设备、推理服务与真实账号仍需单独验证。
 
+## 联网搜索
+
+在「模型 → 上下文与搜索 → 联网搜索」选好两项，点「保存联网设置」。下一次搜索按保存的顺序执行。
+
+| 第一优先 | 第二优先 | 实际行为 |
+| --- | --- | --- |
+| 关闭搜索 | 不回退 | 不提供搜索工具，仍可单独设置网页读取 |
+| 任意引擎 | 不回退 | 只查第一家 |
+| 任意引擎 | 另一家引擎 | 第一家不可用、超时、失败、限流、额度用完或没有有效结果，才用同一关键词再试第二家一次 |
+
+首选返回可用结果就结束。取消查询会同时停止回退。交换顺序时，密钥、地址、上限和今日用量跟着各自的引擎走。可以混用网关已接入的 Parallel、Tavily 与自己配置的博查、Brave Search、Tavily API、SearXNG。Tavily 的 MCP 和 API 分开配置。没有启用路由插件时也可以选择 DSH 默认搜索。
+
+- 展开「每日上限与超时」单独调整。上限留空表示不限，0 表示停用。MCP 等待 1–25 秒，直连 1–45 秒，两项合计最多 55 秒。单用 DSH 默认搜索时按宿主的超时设置。
+- 每次向服务发出查询计一次，包括「测一次」、超时和空结果。未连接、未配齐、额度用尽或限流冷却期间跳过。限流后等待 60 秒再试该引擎。每日计数是本机统计，套餐余额请到服务商查看。单用 DSH 默认搜索时沿用宿主每次工具调用计一次的规则。
+- 密钥留空沿用已有值，点击「清除密钥」并保存可移除。SearXNG 需要服务根地址和 JSON 输出支持。
+
+新装默认关闭。旧实例保留原顺序、直连密钥和当天计数，已关闭的备用不会自动打开。旧的「换关键词补查」工具已停用。文件配置写在实例的 `core.tools.web` 内，面板保存的同名字段优先。以下示例选用两项已接入的 MCP 服务。
+
+```json
+{
+  "primary": "parallel",
+  "secondary": "tavily",
+  "engines": {
+    "parallel": { "seconds": 14, "limit": null },
+    "tavily": { "seconds": 12, "limit": 20 }
+  },
+  "fetch": { "mode": "off" }
+}
+```
+
+两项均可填 `parallel`、`tavily`、`bocha`、`brave`、`tavily-api`、`searxng`，未启用组合路由时可选 `host`。空项写 `""`。直连在对应的 `engines` 条目填 `apiKey` 或 `baseURL`。
+
+### 网页读取
+
+网页读取单独授权给可使用工具的主人对话，不占用搜索次数。B 站和派生轮次仍禁止调用工具。地址栏填写服务接口，具体要读的网页由对话指定。
+
+| 方式 | 处理过程 |
+| --- | --- |
+| 关闭（`off`） | 不向会话开放网页读取 |
+| 直接读取（`http`） | 网关自己读取网页 |
+| 正文提取（`extract`） | 网关读取成功后向服务 POST `{"url":"…","html":"…"}`。提取失败时使用原网页 |
+| 服务代读（`remote`） | 只向服务 POST `{"url":"…"}`。服务失败时返回错误，网关不会自行抓取该页 |
+| Open WebUI 代读（`loader`） | 向兼容服务 POST `{"urls":["…"]}`，读取返回列表第一项的 `page_content`。本机示例为 `http://127.0.0.1:8039/` |
+
+正文提取和通用代读服务应返回 JSON `{"text":"正文"}`，可选 `truncated` 布尔值。服务地址可用本机、局域网私有 IPv4 的 HTTP(S) 或云端域名的 HTTPS，例如本机 `http://127.0.0.1:8039/extract`。请只填写信任的地址，不能含账号、查询参数或片段，不跟随服务重定向。云端提取和代读只接受能解析到公网地址的目标网页。系统代理代为解析网页地址时，网关会跳过云端 HTML 提取，保留直接读取的结果。
+
+手填的 Bearer 密钥只用于指定地址，改变方式或地址后需重新填写。上表中本机 8039 的两个默认地址可沿用本地密钥文件。云端与新增的局域网地址不会自动使用该文件。旧实例首次保存网页服务前，保留 `ZHAOYUE_WEB_EXTRACT_URL`、`extractURL` 和原本机服务的优先顺序。配置过面板后，以保存的网页读取方式和地址为准。
+
 ## 可选扩展
 
-使用宿主网页工具时，打开 `core.tools.web.enabled` 并选择 `core.tools.web.provider` 为 `host`。启用 `addons.web-search-routing` 后，初始化会为 DSH 选择 `parallel-deepseek-tavily` 搜索和 `fish-local-extract` 网页提取。已有的显式 Cordis 覆盖仍然生效。若使用 Parallel 或 Tavily，需另行接入提供 `mcp__parallel__web_search` 或 `mcp__tavily__tavily_search` 的服务。更新已有实例时重新执行 `npm run init`，再重启网关。
+使用原生 DSH 双引擎路由、正文提取或服务代读时，开启 `addons.web-search-routing`，用原配置执行 `npm run init` 并重启网关。已有的显式 Cordis 覆盖仍然生效。Parallel 和 Tavily 的 MCP 接入分别需要 `mcp__parallel__web_search` 和 `mcp__tavily__tavily_search`。之后切换引擎、地址或密钥可直接在面板保存。
 
 `addons` 支持 `sensor-provider-example`、`character-draw`、`machine-senses`、`deep-video`、`web-search-routing`、`cli-bridge`。每个插件由 Cordis 加载。只需温湿度时，可以按下面的示例设置 Home Assistant SQLite 文件和实体名。敏感参数放在私有目录，打开 CLI 前核对工作目录和执行权限。桌宠的终端主机白名单 `core.desktopPet.trustedHosts` 默认为空。
 

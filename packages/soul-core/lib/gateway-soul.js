@@ -50,7 +50,9 @@ export function createGatewaySoul({ db, clock, worker, getConfig, gateway, perso
 	return {
 		beginTurn, companionSearchChannel, recallInfo, markCompacted, saveCompanionSummary,
 		...bridgeTurns,
-		reserveWebFallback: search.reserveWebFallback,
+		webConfig: search.webConfig,
+		searchWeb: search.searchWeb,
+		webFetch: () => search.webConfig().fetch,
 		async flushBeforeCompaction(sessionId, { timeoutMs = 5000 } = {}) {
 			let timer;
 			let expired = false;

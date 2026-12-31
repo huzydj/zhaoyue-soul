@@ -110,6 +110,7 @@ try {
 		'packages/soul-core/test/tools-prompt.mjs',
 	];
 	const soulCoreExtra = [
+		'packages/soul-core/test/panel-web.mjs',
 		'packages/soul-core/test/agy-acp.mjs',
 		'packages/soul-core/test/companion-search.mjs',
 		'packages/soul-core/test/conversation-settings.mjs',
@@ -167,7 +168,7 @@ try {
 
 	// 2. Core companion packages
 	runStep('packages/owner-compaction', NODE, ['--test', 'packages/owner-compaction/test-history.mjs', 'packages/owner-compaction/test-idle.mjs']);
-	runStep('packages/web-search-routing', NODE, ['--test', 'packages/web-search-routing/test.mjs']);
+	runStep('packages/web-search-routing', NODE, ['--test', 'packages/web-search-routing/test.mjs', 'packages/web-search-routing/test-fetch.mjs']);
 
 	// 3. Desktop & Room HTTP/SSE Bridge
 	const bridgeTests = [

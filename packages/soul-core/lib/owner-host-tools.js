@@ -169,6 +169,9 @@ export function hostLookup(agent, definitions = visibleDefinitions(agent)) {
 				? chain.find(key => source(key)?.candidate(name, agent) === definition)
 				: chain.find(key => layer(scopeParentOf(key)).get(name) !== definition);
 			if (special && scope === undefined && source(undefined)?.candidate(name, agent) !== definition) return;
+			// Official Web tools are present in the unscoped registry even
+			// when this agent is offline. A scoped substitute cannot inherit them.
+			if (pkg === 'web' && source(scope)?.candidate(name, undefined) !== definition) return;
 			const modules = pkg === 'bash' || pkg === 'pwsh' ? [pkg, pkg + '-persistent'] : [pkg];
 			for (const module of modules) {
 				const plugin = module === 'mcp-client' ? 'dsh-mcp-client' : 'dsh-tool-' + module;
@@ -191,6 +194,14 @@ export function hostLookup(agent, definitions = visibleDefinitions(agent)) {
 export const isHostTool = name => providers.has(name);
 export const hostDefinition = (name, agent) => hostLookup(agent)(name);
 
+// Diagnostics only. DSH's per-agent readiness lives below the owner's mask.
+export function readyHostTool(name, agent) {
+	try {
+		const tool = agent?.ctx?.get('tools')?.getRegistration(name, agent);
+		return !!tool && hostLookup(agent, new Map([[name, tool]]))(name) === tool;
+	} catch { return false; }
+}
+
 export function ownerHostTool(name, agent, config, lookup) {
 	const tools = config?.tools;
 	if (tools?.companionSlim !== false || sessionAllowMode(config) === 'memory' ||
@@ -201,6 +212,7 @@ export function ownerHostTool(name, agent, config, lookup) {
 export function roomToolAllowed(name, extensions = globalExtensions, host) {
 	if (name === 'schedule_list' || name === 'schedule_view' || reservedTransport(name)) return false;
 	const extension = extensions.ownerTool(name);
+	if (name === 'web_fetch') return !extension && !!hostDefinition(name, host?.agent);
 	if (extension) return interactiveExtension(extension);
 	return ROOM_TOOLS.has(name) || Boolean(host && ownerHostTool(name, host.agent, host.config));
 }

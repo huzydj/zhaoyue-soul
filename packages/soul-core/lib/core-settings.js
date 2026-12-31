@@ -91,6 +91,12 @@ export function createCoreSettings(config, log) {
 				for (const key of ['route', 'effort']) if (brain[key] === current[key]) delete brain[key];
 				patch = { ...patch, ownerBrain: brain };
 			}
+			// Retire a previous panel key when that account is explicitly
+			// changed or cleared. Leave inherited instance credentials alone.
+			for (const [id, entry] of Object.entries(patch.tools?.web?.engines ?? {})) {
+				if (entry.apiKey !== undefined && local.tools?.web?.apiKeys)
+					delete local.tools.web.apiKeys[id === 'tavily-api' ? 'tavily' : id];
+			}
 			const next = deepMerge(local, patch);
 			if (patch.backgroundModels !== undefined || patch.ownerBrain || inherit) validateBackground(effectiveConfig(next));
 			return next;
